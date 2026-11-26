@@ -518,6 +518,15 @@ include the builder's nvcc.
 
 Kernels auto-build on import — `.so` is rebuilt automatically when its build
 key changes (source, **target arch**, tag, nvcc version, schema — SHA-256).
+`tabpwa.cuda.build` is imported **lazily** by the PACKAGE code that needs it — the
+`_*.py` wrappers import `ensure` inside `_load_lib()`, and `auto_backend` imports
+`find_nvcc`/`cuda_hidden`/`gpu_device_present` inside `cuda_state()`.  A
+module-level import in either place loads the module while `tabpwa/__init__`
+imports the backend registry, and `python -m tabpwa.cuda.build` then re-executes
+it under `__main__` — runpy warns about the duplicate module.  Two gates pin it
+(`tests/test_cuda_build.py`): `import tabpwa` leaves it unloaded, and the CLI
+emits no such warning.
+
 The CLI is **incremental by default** and takes name globs:
 
 ```bash

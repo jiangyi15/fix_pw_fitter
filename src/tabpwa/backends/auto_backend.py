@@ -18,9 +18,6 @@ import subprocess
 
 import numpy as np
 
-from tabpwa.cuda.build import (cuda_hidden, find_nvcc,
-                               gpu_device_present)
-
 from .core import (ComputeBackend, backends_for_model, create_backend,
                    register_backend)
 
@@ -89,6 +86,11 @@ def cuda_state():
     global _state
     if _state is not None:
         return _state
+    # DEFERRED on purpose, and only on the path that probes: `tabpwa/__init__`
+    # imports the backend registry, so a module-level import would load
+    # `tabpwa.cuda.build` before `python -m tabpwa.cuda.build` executes it and
+    # runpy would warn about the duplicate module.  A cached call does no work.
+    from tabpwa.cuda.build import cuda_hidden, find_nvcc, gpu_device_present
     empty = dict(has_cuda=False, free_bytes=None, total_bytes=None, cc=None,
                  smem_optin_bytes=None)
     if cuda_hidden():

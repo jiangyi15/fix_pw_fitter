@@ -429,9 +429,14 @@ def test_a_probe_that_failed_is_not_no_gpu(monkeypatch):
     failure with no device node IS the fact "CPU-only".  The probe also carries
     no deadline — asserted on the call itself, because a fake `run` that ignores
     kwargs would let `timeout=5` survive the test.
+
+    The probe is the subject, so the environment must not shadow it: a caller's
+    `CUDA_VISIBLE_DEVICES=""` short-circuits `cuda_state()` BEFORE probing (its
+    own gate), which would mask every case below.
     """
     from tabpwa.backends import auto_backend as ab
 
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     seen = {}
 
     def missing(*a, **kw):
@@ -444,42 +449,31 @@ def test_a_probe_that_failed_is_not_no_gpu(monkeypatch):
 
     # (1) device node + missing binary -> raise, and no deadline was passed
     ab.reset_cuda_state()
-    monkeypatch.setattr(ab, "gpu_device_present", lambda: True)
+    monkeypatch.setattr("tabpwa.cuda.build.gpu_device_present", lambda: True)
     monkeypatch.setattr(ab.subprocess, "run", missing)
-    try:
-        with pytest.raises(RuntimeError, match="probe failed"):
-            ab.cuda_state()
-        assert "timeout" not in seen, seen
-    finally:
-        monkeypatch.undo()
-        ab.reset_cuda_state()
+    with pytest.raises(RuntimeError, match="probe failed"):
+        ab.cuda_state()
+    assert "timeout" not in seen, seen
 
     # (2) device node + a driver that will not answer (non-zero exit) -> raise
-    monkeypatch.setattr(ab, "gpu_device_present", lambda: True)
+    ab.reset_cuda_state()
+    monkeypatch.setattr("tabpwa.cuda.build.gpu_device_present", lambda: True)
     monkeypatch.setattr(ab.subprocess, "run", lambda *a, **k: Dead())
-    try:
-        with pytest.raises(RuntimeError, match="probe failed"):
-            ab.cuda_state()
-    finally:
-        monkeypatch.undo()
-        ab.reset_cuda_state()
+    with pytest.raises(RuntimeError, match="probe failed"):
+        ab.cuda_state()
 
     # (3) no device node: the same failures are the FACT "no CUDA"
-    monkeypatch.setattr(ab, "gpu_device_present", lambda: False)
+    ab.reset_cuda_state()
+    monkeypatch.setattr("tabpwa.cuda.build.gpu_device_present", lambda: False)
     monkeypatch.setattr(ab.subprocess, "run", missing)
-    try:
-        assert ab.cuda_state()["has_cuda"] is False
-    finally:
-        monkeypatch.undo()
-        ab.reset_cuda_state()
+    assert ab.cuda_state()["has_cuda"] is False
 
-    monkeypatch.setattr(ab, "gpu_device_present", lambda: False)
+    # (4) ... including a driver that will not answer
+    ab.reset_cuda_state()
+    monkeypatch.setattr("tabpwa.cuda.build.gpu_device_present", lambda: False)
     monkeypatch.setattr(ab.subprocess, "run", lambda *a, **k: Dead())
-    try:
-        assert ab.cuda_state()["has_cuda"] is False
-    finally:
-        monkeypatch.undo()
-        ab.reset_cuda_state()
+    assert ab.cuda_state()["has_cuda"] is False
+    ab.reset_cuda_state()
 
 
 def test_a_hidden_device_is_never_a_gpu(monkeypatch):

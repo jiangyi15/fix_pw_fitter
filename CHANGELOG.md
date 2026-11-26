@@ -329,6 +329,14 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   can no longer be accepted under `auto:unknown`.  A device that reports
   several compute capabilities targets the first (a newline from a multi-device
   query used to land inside the `-arch` flag).
+- `python -m tabpwa.cuda.build` printed runpy's duplicate-import warning
+  (`'tabpwa.cuda.build' found in sys.modules …`) on every run: `auto_backend`
+  imported `tabpwa.cuda.build` at module level, and `tabpwa/__init__` imports
+  the backend registry before the CLI executes the module.  That import is now
+  deferred to `cuda_state()` (its only user), so `import tabpwa` does not load
+  it and the CLI runs clean.  Nothing changes for a user except the warning;
+  internally, `tabpwa.backends.auto_backend` no longer re-exports the three
+  helpers (it was their only user).
 - `fd_hess` divided a Hessian COLUMN by the step of its ROW
   (`/ (2*eps)` with a per-slot `eps` array), so `compute_numerical_hessian(
   space="bounded")` was wrong on the off-diagonals once the bounded values had

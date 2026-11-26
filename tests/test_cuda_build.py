@@ -328,3 +328,37 @@ def test_hash_dir_is_honoured(tmp_path, monkeypatch):
     pt = B._hash_path("kernels_v2.cu", "sm86")
     assert os.path.dirname(pt) == str(tmp_path)
     assert pt.endswith(".sm86.hash")
+
+
+def test_importing_tabpwa_does_not_load_the_build_module():
+    """`import tabpwa` must NOT pull `tabpwa.cuda.build`.
+
+    `python -m tabpwa.cuda.build` executes that module as `__main__`; if the
+    package had already imported it, runpy warns about the duplicate.  The ONE
+    eager importer was `auto_backend`, which now imports it inside
+    `cuda_state()`.  A SUBPROCESS on purpose: this session has the module
+    loaded by other tests.
+    """
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import tabpwa, sys; print('tabpwa.cuda.build' in sys.modules)"],
+        capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert r.stdout.strip() == "False", r.stdout
+
+
+def test_the_build_cli_does_not_warn_about_a_duplicate_module():
+    """The documented entry point runs without runpy's duplicate warning.
+
+    The child gets a CLEAN build environment (no `TABPWA_ARCH`/`TABPWA_LIB_TAG`/
+    `TABPWA_NVCC`/`TABPWA_HASH_DIR`/`TABPWA_CUDA_PTX`, no nvcc needed): `--list`
+    only selects sources and compares build keys, and on a box where the arch
+    probe cannot run `_build_key` degrades to "stale" rather than failing, so
+    the exit status stays 0 either way.
+    """
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("TABPWA_")}
+    r = subprocess.run([sys.executable, "-m", "tabpwa.cuda.build", "--list"],
+                       capture_output=True, text=True, timeout=600, env=env)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert "found in sys.modules" not in r.stderr, r.stderr[-800:]
