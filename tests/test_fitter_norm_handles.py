@@ -134,20 +134,26 @@ def test_two_handles_coexist_through_the_fitter(name):
         f"{float(norm_phsp)!r} (the DATA integral is {float(norm_data)!r}) — "
         f"the phase-space handle was overwritten by load_data(data)")
 
-    # the same backend family, a FRESH instance: no shared mutable state, so
-    # this is the norm of the phase-space sample by construction
-    ref = create_backend(name, kc, model="pwa_gen")
-    norm_phsp, _, _ = ref.compute(params, ref.load_data(phsp), norm=None,
-                                  return_p=False)
-    ref.free()
-    # and the data integral, which is what a clobbered handle would return
-    ref2 = create_backend(name, kc, model="pwa_gen")
-    norm_data, _, _ = ref2.compute(params, ref2.load_data(data), norm=None,
-                                   return_p=False)
-    ref2.free()
 
-    got = float(norm_fit)
-    assert got == pytest.approx(float(norm_phsp), rel=1e-6), (
-        f"{name}: norm is {got!r}, the phase-space integral is "
-        f"{float(norm_phsp)!r} (the DATA integral is {float(norm_data)!r}) — "
-        f"the phase-space handle was overwritten by load_data(data)")
+def test_free_clears_the_norm_handle_and_a_reuse_must_reload_the_phase_space():
+    """`free()` may not leave the norm pointing at freed memory.
+
+    `_phsp_scratch` is a SECOND reference to the phase-space handle and is what
+    `_compute_norm_batched` computes on.  Freeing the holder while leaving the
+    scratch (and `_phsp_n > 0`) let `free(); set_data(...); get_nll()` run the
+    norm on FREED memory — a segfault on `cuda_v4_pwa`, and `Q = 0` on kernels
+    that early-return on a null handle.  After `free()` the fitter must ask for
+    the phase space again.
+    """
+    f = Fitter(CFG, backend="numpy_flat")
+    f.set_phsp(_samples(8, 1.9, 0.5, 1.0))
+    f.set_data(_samples(8, 2.1, 0.5, 1.0))
+    assert f._phsp_scratch is not None and f._phsp_n == 8
+
+    f.free()
+    assert f._phsp_scratch is None
+    assert f._phsp_n == 0
+
+    # the discriminating assertion: set_data alone cannot resurrect the norm
+    with pytest.raises(RuntimeError, match="requires set_phsp"):
+        f.set_data(_samples(8, 2.1, 0.5, 1.0))

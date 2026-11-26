@@ -589,9 +589,12 @@ class Fitter:
 
         Also stores -log(purity)*sum(weights) as a constant NLL offset.
 
-        IMPORTANT: Call set_phsp() BEFORE set_data() for correct purity
-        correction. If set_phsp() is not called first, purity correction
-        is skipped (treated as purity=1.0).
+        ``N_b`` is *currently* derived from the phase-space sample, so this call
+        requires ``set_phsp()`` first — a coupling the intended design removes
+        by taking ``N_b`` as an explicit input (`docs/likelihood_layer.md` §7.4;
+        not implemented).  At ``purity == 1`` the background term is exactly
+        zero, so its ``N_b`` is not required — the handle still is, because this
+        call reads the state the scale would come from (the same coupling).
 
         Args:
             data: dict with keys 'mass', 'q', 'angle', 'frac', 'time',
@@ -602,19 +605,37 @@ class Fitter:
 
         # Copy data and scale bkg — ONE formula for every purity:
         #   bkg_scaled = raw * (1-p)/p/N_b ,  log_purity_const = -log(p)·Σw
-        # (p = 1 gives scale 0 / constant 0 automatically, no special case).
+        # (p = 1 gives scale 0 / constant 0; its N_b REQUIREMENT is skipped,
+        # because (1-p) == 0 makes N_b irrelevant to the value).
         data = dict(data)
         n_data = data["mass"].shape[0]
         weight = data.get("weight", np.ones(n_data))
         p = self._purity
-        if self._N_b is None or not (self._N_b > 0):
+        if self._phsp_scratch is None:
             raise RuntimeError(
-                "set_data() requires set_phsp() first (N_b is needed by the "
-                "background scaling (1-p)/p/N_b for every purity).")
+                "set_data() requires set_phsp() first (the normalisation "
+                "integral is built from the phase-space sample).")
+        if self._phsp_n <= 0:
+            raise RuntimeError(
+                "set_data(): the phase-space sample is empty (0 events).")
+        if p == 1.0:
+            # pure signal: (1 - p) == 0, so N_b cannot enter the scale and a
+            # zero phsp `bkg` must not block the fit
+            self._bkg_scale = 0.0
+        else:
+            if self._N_b is None or not (self._N_b > 0):
+                # the phsp IS set here: (1-p)/p/N_b has no finite value, which
+                # is a property of the phsp's `bkg` column, not of set_phsp
+                raise RuntimeError(
+                    f"set_data(): the phase space carries no background "
+                    f"normalisation (N_b = {self._N_b!r}).  The scaling is "
+                    f"(1-p)/p/N_b, so a phsp 'bkg' column that is zero (or "
+                    f"sums to zero with its weights) cannot be used — give "
+                    f"set_phsp a positive background shape.")
+            self._bkg_scale = (1.0 - p) / p / self._N_b
         bkg_raw = data.get("bkg", 1.0)
         if np.isscalar(bkg_raw):
             bkg_raw = np.full(n_data, bkg_raw, dtype=np.float64)
-        self._bkg_scale = (1.0 - p) / p / self._N_b
         data["bkg"] = bkg_raw * self._bkg_scale
         self._log_purity_const = -np.log(p) * np.sum(weight)
 
@@ -819,6 +840,9 @@ class Fitter:
         b = phsp.get("bkg", np.ones(phsp["mass"].shape[0]))
         if np.isscalar(b):
             b = np.full(phsp["mass"].shape[0], b, dtype=np.float64)
+        # CURRENT derivation (design debt): N_b belongs to the background model
+        # and should be an explicit input — deriving it here is what couples
+        # set_data to set_phsp.  See docs/likelihood_layer.md §7.4.
         self._N_b = float(np.sum(phsp["weight"] * b)) if w_sum > 0 else 0.0
 
         self._phsp_np = phsp
@@ -1007,9 +1031,12 @@ class Fitter:
         """Raise if data or phsp not set."""
         if self._data_holder is None:
             raise RuntimeError("Data not set. Call set_data() first.")
-        phsp_ok = self._phsp_n > 0
-        if not phsp_ok:
+        # the HANDLE the norm will use, not a count that can outlive it
+        if self._phsp_scratch is None:
             raise RuntimeError("Phase space not set. Call set_phsp() first.")
+        if self._phsp_n <= 0:
+            raise RuntimeError(
+                "The phase-space sample is empty (0 events).")
 
     # ------------------------------------------------------------------
     # Compute
@@ -3008,7 +3035,12 @@ class Fitter:
         return self.model.param_display(name)
 
     def free(self):
-        """Free all memory held by the backend."""
+        """Free all memory held by the backend.
+
+        The NUMPY arrays are kept: ``_data_np`` / ``_phsp_np`` are host copies
+        that ``plot_pw_groups`` and ``AmplitudeFractions`` still read after a
+        free, so only the backend-side handles are released.
+        """
         if self._data_holder is not None and hasattr(self._data_holder, 'free'):
             self._data_holder.free()
         if self._phsp_holder is not None and hasattr(self._phsp_holder, 'free'):
@@ -3016,6 +3048,13 @@ class Fitter:
         self.backend.free()
         self._data_holder = None
         self._phsp_holder = None
+        # `_phsp_scratch` is a SECOND reference to the phsp handle and is what
+        # the norm actually computes on (`_compute_norm_batched`).  Leaving it
+        # set — with `_phsp_n > 0` — let `free(); set_data(...); get_nll()` run
+        # the norm on FREED memory: a segfault on `cuda_v4_pwa` (no ptr guard)
+        # and `Q = 0` on kernels that early-return on a null handle.
+        self._phsp_scratch = None
+        self._phsp_n = 0
 
 
 # ====================================================================

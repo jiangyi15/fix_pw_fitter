@@ -1414,6 +1414,20 @@ generation-only because `set_data` divides by it.
 Tests: `tests/test_gen_toy.py` (every model shape, the TD law, the ceiling, the
 refusals) and `tests/test_toy_generator.py` (the `draw_extra` vocabulary).
 
+### Background normalisation is an INPUT (design; not implemented)
+
+`N_b` — the integral of the background shape over the normalisation region — is
+a property of the **background model and the data-taking** (a sideband estimate,
+an MC integral, an external yield), not of the phase-space sample that happens
+to be loaded.  The intended design sets it explicitly
+(`set_bkg_normalisation(N_b)` / `N_b=` on the dataset spec) so that `set_data`
+does NOT depend on `set_phsp`, and the scale `s = (1-p)/(p·N_b)` and
+`log_purity_const` follow from the two inputs.  The tree still derives `N_b`
+from the phsp sample in `Fitter.set_phsp`, which is why `set_data` refuses
+without it; that order dependence is the debt, not the contract — do not extend
+it, and do not treat a phsp-derived `N_b` as the physical quantity.  Normative
+text: `docs/likelihood_layer.md` §7.4.
+
 ### Likelihood layer (design — not implemented)
 
 The `norm → Q` pipeline above is currently hard-coded in

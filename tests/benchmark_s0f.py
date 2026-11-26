@@ -258,6 +258,8 @@ def main():
                 f._phsp_holder.free()
                 f._phsp_holder = None
                 f._phsp_scratch = None
+                f._phsp_n = 0
+
             be.free()
 
     def mask_change():
@@ -337,6 +339,8 @@ def main():
                 f._phsp_holder.free()
                 f._phsp_holder = None
                 f._phsp_scratch = None
+                f._phsp_n = 0
+
             be.free()
 
     n_ev = ne_d + ne_p

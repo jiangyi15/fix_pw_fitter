@@ -578,19 +578,34 @@ Consequences:
   m0/g0 must raise, and the data-NLL m0/g0 gradient must not be zeroed while
   they are free.
 
-### 7.4 Dataset preparation is ordered: `phsp` before `data`
+### 7.4 The background normalisation is an input; `phsp` and `data` are independent
 
-`set_phsp` and `set_data` are **not symmetric**.  The background is given as a
-*yield* (`bkg_raw`) and becomes a per-event density only after division by the
-phsp-averaged background:
+**`N_b` is an INPUT, not a property of the phase-space sample.**  It is the
+integral of the background shape over the normalisation region — a property of
+the BACKGROUND MODEL and of the data-taking (a sideband estimate, an MC
+integral, an externally measured yield).  Deriving it from whichever
+phase-space sample happens to be loaded couples `set_data` to `set_phsp`
+(order, reuse, several datasets sharing one phsp) and makes an externally known
+background yield inexpressible.
+
+Normative:
+
+* `N_b` is set explicitly — `set_bkg_normalisation(N_b)`, or `N_b=` on the
+  dataset spec — and is available **before any phase-space sample exists**;
+* `set_data` does NOT require `set_phsp`: the two datasets are prepared
+  independently, and only the objective needs both;
+* when no explicit value is given, a loader MAY fall back to
+  `N_b = Σ(phsp_weight · bkg_raw_phsp)`; the fallback is a compatibility path,
+  not the contract;
+* the scale and the constant follow from the two inputs `(p, N_b)`, so neither
+  is a function of a sample:
 
 ```python
-# 1. the normalisation sample
-phsp["weight"] /= Σ w                     # Σw = 1
-N_b = Σ (phsp_weight · bkg_raw_phsp)      # RAW integral, before any scaling
+# 1. the normalisation region (weights normalised to Σw = 1 there)
+phsp["weight"] /= Σ w
 
-# 2. ONE scale, derived from the phsp sample ...
-s = (1 - p) / (p * N_b)                   # p = purity
+# 2. ONE scale, from the two INPUTS
+s = (1 - p) / (p * N_b)                   # p = purity, N_b the input
 
 # 3. ... applied to EVERY dataset that carries a background
 bkg(X) = bkg_raw(X) * s                   # X in {data, phsp}
@@ -614,11 +629,11 @@ so the dependency graph is
 `N_b` is the raw phsp integral; `s` is the only scale; every background
 carrying dataset and every constant are downstream of the same `s`.
 
-`set_data` without a phsp record must fail with a clear error (today it does:
-`RuntimeError("set_data() requires set_phsp() first ...")` — but the
-`set_data` docstring still claims purity correction is *skipped* instead,
-treating `p = 1`; the code and the docstring disagree and the docstring is
-wrong).
+**Current tree (deviation).**  `Fitter.set_phsp` derives `N_b` from the
+phase-space sample and `Fitter.set_data` refuses without it, so the order
+dependence this section removes is what ships today; `purity == 1` no longer
+needs `N_b` (the scale is exactly 0).  The refusal's message names its cause,
+which is all the current coupling can honestly say.
 
 Two consequences of writing it as one unit:
 
@@ -636,9 +651,9 @@ Two consequences of writing it as one unit:
 
 **The invariant that makes caching legal here:** preparation may consume
 **other datasets** and build-time context (purity), but never the fit
-parameters.  `N_b` depends only on the phsp arrays, so `data["bkg"]` and
-`log_purity_const` are constants during the fit and can live in `Dataset.np`
-/ `Dataset.meta`.  If a future background model defines its normalisation
+parameters.  `N_b` is a build-time input (today: derived from the phsp arrays),
+so `data["bkg"]` and `log_purity_const` are constants during the fit and can
+live in `Dataset.np` / `Dataset.meta`.  If a future background model defines its normalisation
 from the parameter-dependent norm instead, it can no longer be prepared —
 it becomes a step value recomputed every iteration, and `DataStep`'s
 `dQ/dnorm` gains the corresponding term.

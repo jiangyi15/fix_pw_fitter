@@ -337,6 +337,21 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   it and the CLI runs clean.  Nothing changes for a user except the warning;
   internally, `tabpwa.backends.auto_backend` no longer re-exports the three
   helpers (it was their only user).
+- `Fitter.free()` left the phase-space handle the normalisation actually uses
+  (`_phsp_scratch`) set, together with `_phsp_n`, so a fitter reused afterwards
+  (`free()` then `set_data(...)` then `get_nll(...)`, without `set_phsp()`)
+  integrated the norm over FREED memory: a segfault on `cuda_v4_pwa`, which has
+  no handle guard, and `Q = 0` on kernels that early-return on a null handle.
+  `free()` now clears that state, and the reuse raises "requires set_phsp()"
+  instead.
+- `set_data()` said "requires set_phsp() first" whenever the background
+  normalisation `N_b` was zero — which also happens when the phase space IS set
+  and its `bkg` column sums to zero.  The two causes now have their own
+  messages, the second naming `N_b` and the `(1-p)/p/N_b` scaling, and a
+  **pure-signal** fit (`purity == 1`) no longer requires it at all: there the
+  background term is exactly zero, so `N_b` cannot enter the value.  (The
+  phsp-derived `N_b` itself is a known design debt; the intended design takes
+  it as an explicit input — `docs/likelihood_layer.md` §7.4.)
 - `Fitter.angular_moments()` names a model that provides no canonical-variable
   metadata (one `phi`/`theta` kind per angle column) instead of failing inside
   the angle metric; both builders (`base_model` for `pwa`, `amp_model` for
