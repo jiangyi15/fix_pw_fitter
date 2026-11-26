@@ -1288,7 +1288,7 @@ void launch_compute_all(
     cudaEventRecord(cc->pe[ip++], 0);
 
     cc->n_profile = ip;
-    cudaGetLastError();
+    CUDA_CHECK(cudaGetLastError());
 }
 
 typedef struct {
@@ -1763,8 +1763,8 @@ void cuda_compute_v3(void* vctx, void* vdh,
             }
         }
 
-        // Clear any pending errors from launch_compute_all
-        cudaGetLastError();
+        // Surface any pending error from launch_compute_all
+        CUDA_CHECK(cudaGetLastError());
 
         // CPU sum for Q (reliable, no stale-buffer edge case)
         cudaMemcpy(Ph, d.Q_out, nb * 8, cudaMemcpyDeviceToHost);

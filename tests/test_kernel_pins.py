@@ -55,51 +55,51 @@ DIGESTS = {
     "cuda/kernels_flat_pwa_gen_s0g.cu":
         "9902b65cc19bc50552fa30af17174ee1f6540f209ed95a6ec16e4b0b13164d2b",
     "cuda/kernels_polarised.cu":
-        "c97119b344fcac14c17f914c5ac0f9199475677d237387b6a713dad887f9f78d",
+        "5f7ee8dee511688f6348377a689dd69fb7ebe01033b5012453eec317f7cdf8d4",
     "cuda/kernels_v2.cu":
-        "90ebb06a98ab625df83de0c510bbe7fc2761a93453f823a3a88f1d69ea5a3cc2",
+        "bab43902ea6290b8fd832e579f45739472f2f1705de3b4f93e672dfe24785dcc",
     "cuda/kernels_v2_f32.cu":
-        "bfb086e4f5c32fa00c74501320be9ee96fef5d34cef30cc8be7bf1fe2966621d",
+        "d3dbc8725ca7ce3ced3aed897c13b293d0bf87c0edef6d612857d4b08185f5f8",
     "cuda/kernels_v3.cu":
-        "ebb1a24d451f427b06fbb9b4e5008dacd74ac2b273ea0c9dd843c11f6e1bdadb",
+        "e8b9ed2f8e41ad56aaa5fdcc881112e02ca2e7032856fe9ce04034b26e2b27d1",
     "cuda/kernels_v3_ampcache.cu":
-        "fa7789e6170cd8aab377b2add621fd34dfb23c7617b9d7aab59a684f63356725",
+        "40e1aabadb66d027fabe2d327932dea81b0000c7d32f3bd5d00c46fcc5f44023",
     "cuda/kernels_v3_cache.cu":
-        "e3e3f663b7115bce37a52f0d19cc7706394526a5a7c9d46a5dbbbc4905470a7d",
+        "a46f502b3f93d5c574dc93430a4a42b39f4c10c7578c88646db9ebddf507f6cf",
     "cuda/kernels_v3_f32.cu":
-        "bb9ffe24ef9ad04beda7076abebca2e232ab850ecebb384c32bb682319b4c742",
+        "e2dc046104f5f3580b53ef3dbcdd268c9027b490768130803d7528b9b3844b8f",
     "cuda/kernels_v3_mixed.cu":
-        "6bda5cfcc5e4f62845b43eda6a1bec42baafacf8b9110c62f8637861eec741b1",
+        "53dbdbe66d2fbe9711add0c9325a16bfb1bc6fdd159f04571adcfd461b6da2a0",
     "cuda/kernels_v3_sparse.cu":
-        "f0559a2ea6e05b33719dc2d9cec7e81ce9aefd774c4e4276a233fec82e8ced94",
+        "576635ecaf0a8f7baf050fd735febfc005d0332f9d548b204e19afea120fa818",
     "cuda/kernels_v4_pwa.cu":
-        "8ba7b6b6118988bdf4bf5b1914f528c7ec5fc958e31be1cfc4cb8c120ac5ebc0",
+        "4a9370d906a2dbeae4700d785384500e6146ce8b88cb9396ba563a0cc37862c2",
     "cuda/kernels_v4_pwa_1bw.cu":
-        "24ca8f6980ee0d0115397a801db8d151800d6d649c3917d6143119ed5af9e8ea",
+        "cb9b756ea12170fe21e60301b4c586b75b7ad1acf83c2412946dc456757e4817",
     "cuda/kernels_v4_pwa_cache.cu":
         "6fc1bba2eb163e1b893cc37d739add5f0d00ac82a6db6308ea8162c294df4871",
     "cuda/kernels_v4_pwa_cache32.cu":
         "bf58ee7d295ed7eee368fd38e6f7e17678f6178c5fa3a0e54c8f7b4beab14dd2",
     "cuda/kernels_v4_pwa_s0.cu":
-        "73d9a1d26666ac1eb28fb1e20cb1942cad7cfdc60a9d3605a935d63e72aacb12",
+        "0b1bc542244c23878b0acc53ddd4ce03cade0f84d7ffc17c2955fc32cdc839a9",
     "cuda/kernels_v4_pwa_s0b.cu":
-        "3be1d1e66acfb80c2ba84c7e480251dd71c033c781214b9a1fc4676a3ce27923",
+        "3fbf2d26144871257dcb172f0f9db67a0a6dc69a0c45f28c27bb13fece957892",
     "cuda/kernels_v4_pwa_s0c.cu":
-        "f56d786351710b8f03ac11063f6b9a158025325ad6214d436fc128c7afd93dab",
+        "41b9b2788e350fc86f6332db8d86821e743235754921bff4f4a4b7db62b502ac",
     "cuda/kernels_v4_pwa_s0d.cu":
-        "aedd412501591e17a5a43248676ae3ac92b73dec656183dc49ee5af540ab74a6",
+        "daa82a6dee4df2bdfa505e1d47b7defee983a6319ddc90ea965a4f564274b089",
     "cuda/kernels_v4_pwa_s0e.cu":
         "8a4bde07b800579cc24f851f725d5bfab50af25f8af41299705e88cc41826170",
     "cuda/kernels_v5_pwa.cu":
-        "30a6c4f03fc8e228df743ea5239250af59b5c938e7719ef07ccb63524cfada74",
+        "29fae3feac50857e9f789407af9bf462d7fb451e35caad3c287f4af5f1bd5083",
     "cuda/kernels_v5_pwa_s0.cu":
-        "62369b83bb3f31c27da85602858429ae2bb1deb56774ed22381e85559276bedf",
+        "82b892584e63d8f05aa667d1d09063768738af45be5d85e9a8412cbf89d5485f",
     "cuda/kernels_v5_pwa_s0c.cu":
-        "27fff74c031ad33eaba3d3c00342deff707895bd9b9a827bf75165f63da91ede",
+        "199bfea72b1d5815f805e1216689ca3e0b8e958321616b18d28206f61503f1a4",
     "cuda/kernels_v5_pwa_s0cw.cu":
-        "8eaf9c2552a6ec151521605968e543c8f698829785473dff3645ca2500aed291",
+        "f83e4a1a3cf5909983112d7e71928847f052441e28cf496f1c7165a7d9ef615a",
     "cuda/kernels_v5_pwa_s0d.cu":
-        "9bb833e9ba4655eef5462b08132e7528a5ef88e9e3f531c3cf52f424fe38e535",
+        "2bc356d69e80a0fc796e234a4233daf4257a5931ce696fe619c3590a43239cab",
     "cuda/kernels_v5_pwa_s0e.cu":
         "642242a0c7910776ca27014937be77d722a722a1feee2a3b1b3260228ad8781c",
     "cpu/kernels_cpu_flat_pwa_gen.c":

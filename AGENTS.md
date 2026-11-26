@@ -664,6 +664,16 @@ The only allowed actions are:
 If a task seems to require touching a working kernel, the design is
 wrong — state that instead of editing.
 
+**Device errors on the compute path are PRINTED, not raised.**  `CUDA_CHECK`
+prints a failed runtime call and continues; the per-call compute entries gain no
+error codes and no status exports.  (The pre-existing exception is the ampcache
+`compute_gram`, whose `int` status its wrapper turns into a `RuntimeError`.)
+The `launch_compute_all*` sequences therefore end with
+`CUDA_CHECK(cudaGetLastError())` — a bare `cudaGetLastError()` there CLEARS a
+pending launch error without printing it, and the launches themselves have no
+check of their own, so that flush was the one place a launch failure vanished
+silently.
+
 A comment inside a pinned kernel is not an exception, and some of them now name
 a test module the suite reorganisation deleted (a `.cu` header citing its old
 per-kernel fixture), or claim the copy is made "under its own new symbol names"

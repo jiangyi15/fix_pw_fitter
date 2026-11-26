@@ -1280,7 +1280,7 @@ void cuda_compute_polarised(void* vctx, void* vdh,
             ? (h->amp_cache + (size_t)st * c->n_uniq) : NULL;
 
         launch_compute_all(c, &d, &p, nv, use_norm);
-        cudaGetLastError();
+        CUDA_CHECK(cudaGetLastError());
 
         cudaMemcpy(Ph, d.Q_out, nb * 8, cudaMemcpyDeviceToHost);
         for (int i = 0; i < nb; i++) *oQ += Ph[i];

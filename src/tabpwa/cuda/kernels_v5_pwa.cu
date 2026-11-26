@@ -1348,7 +1348,7 @@ void cuda_compute_v5_m0g0(void* vctx, void* vdh,
             ? (h->amp_cache + (size_t)st * c->n_uniq) : NULL;
 
         launch_compute_all_v5(c, &d, &p, nv, use_norm, oQ, oDn);
-        cudaGetLastError();
+        CUDA_CHECK(cudaGetLastError());
 
         // norm==0: per-event Q_out (linear Σ w·P); norm==1: NLL was
         // accumulated per log-group inside launch_compute_all_v5.

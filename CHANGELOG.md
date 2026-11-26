@@ -360,6 +360,13 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   partial-wave/`J` metadata raises — an unexpected
   `RuntimeError`/`NotImplementedError` from a model's own code propagates out
   of `build_kernel_config()` instead of being hidden.
+- A failed CUDA **launch** could be swallowed silently: `launch_compute_all*`
+  (the `pwa` v2/v3/v4/v5 families and `polarised`) ended with a bare
+  `cudaGetLastError()`, which clears the pending error without printing it, and
+  the launches inside it carry no check of their own.  Those flushes now go
+  through `CUDA_CHECK`, so a launch failure is printed to stderr like every
+  other CUDA failure.  Nothing is returned or raised, and no kernel signature
+  changed.
 - A config with a spin-1/2 **final** (`J: 1/2` — a muon, a nucleon) could not
   build its event arrays: the builder selected the spinful finals with
   `float(particle["J"])`, which cannot read the string form the partial-wave

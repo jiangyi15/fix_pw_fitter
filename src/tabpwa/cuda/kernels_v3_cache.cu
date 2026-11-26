@@ -1549,7 +1549,7 @@ void launch_compute_all(
         data->grad_poq_rho_partial, data->grad_pop_phi_partial,
         data->n_events);
     // Flush gradient kernel errors (kernel param validation is synchronous)
-    cudaGetLastError();
+    CUDA_CHECK(cudaGetLastError());
 }
 
 // ── Upload helpers (plain C) ──
@@ -2119,7 +2119,7 @@ void cuda_compute_v3(void* vctx, void* vdh,
                 nb, n_cache, nw);
 
             // Post-processing: Q, P, CK red, scalars (no m0/g0/interp)
-            cudaGetLastError();
+            CUDA_CHECK(cudaGetLastError());
             cudaMemcpy(Ph, d.Q_out, nb * 8, cudaMemcpyDeviceToHost);
             for (int i = 0; i < nb; i++) *oQ += Ph[i];
             cudaMemcpy(Ph, d.dnorm_out, nb * 8, cudaMemcpyDeviceToHost);
@@ -2153,7 +2153,7 @@ void cuda_compute_v3(void* vctx, void* vdh,
         } else {
             // ── FULL COMPUTE PATH (with interp/m0/g0) ─────────────
             launch_compute_all(c, &d, &p, nv, use_norm);
-            cudaGetLastError();
+            CUDA_CHECK(cudaGetLastError());
 
             // Fill cache on first data NLL call
             if (want_cache && !h->cache_valid) {
@@ -2161,7 +2161,7 @@ void cuda_compute_v3(void* vctx, void* vdh,
                     h->cached_amp + st * n_cache, nw, n_cache, nb);
             }
 
-            cudaGetLastError();
+            CUDA_CHECK(cudaGetLastError());
             cudaMemcpy(Ph, d.Q_out, nb * 8, cudaMemcpyDeviceToHost);
             for (int i = 0; i < nb; i++) *oQ += Ph[i];
             cudaMemcpy(Ph, d.dnorm_out, nb * 8, cudaMemcpyDeviceToHost);

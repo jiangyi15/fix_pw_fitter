@@ -1198,7 +1198,7 @@ void launch_compute_all(
         data->grad_poq_rho_partial, data->grad_pop_phi_partial,
         data->n_events);
     // Flush gradient kernel errors (kernel param validation is synchronous)
-    cudaGetLastError();
+    CUDA_CHECK(cudaGetLastError());
 }
 
 // ── Upload helpers (plain C) ──
@@ -1720,8 +1720,8 @@ void cuda_compute_v2_f32(void* vctx, void* vdh,
 
         launch_compute_all(c, &d, &p, nv, use_norm);
 
-        // Clear any pending errors from launch_compute_all
-        cudaGetLastError();
+        // Surface any pending error from launch_compute_all
+        CUDA_CHECK(cudaGetLastError());
 
         // CPU sum for Q (reliable, no stale-buffer edge case)
         cudaMemcpy(Ph, d.Q_out, nb * 8, cudaMemcpyDeviceToHost);

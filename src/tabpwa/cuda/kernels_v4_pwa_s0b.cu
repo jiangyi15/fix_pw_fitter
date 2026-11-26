@@ -1357,7 +1357,7 @@ void cuda_compute_v4_s0mult(void* vctx, void* vdh,
             ? (h->amp_cache + (size_t)st * c->n_uniq) : NULL;
 
         launch_compute_all(c, &d, &p, nv, use_norm);
-        cudaGetLastError();
+        CUDA_CHECK(cudaGetLastError());
 
         // s0b: everything accumulates on device (tree reductions,
         // atomicAdd / +=) — no blocking D2H copies inside the batch loop.
