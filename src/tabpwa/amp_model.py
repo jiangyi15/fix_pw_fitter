@@ -279,8 +279,13 @@ class AmplitudeModel(BaseModel):
         chains_by_topo = {}
         for _, chain in self.full_decay.get_partial_waves():
             chains_by_topo[self.topo_index[chain.topo_id()]] = chain
+        # `J` may be a HALF-INTEGER written as a string ("1/2"), which
+        # `float()` cannot read: a spin-1/2 FINAL (a muon, a nucleon)
+        # is a legitimate daughter, so parse through the same
+        # `to_spin` the LS enumeration uses.
+        from tabpwa.helicity_angle import to_spin
         spinful = [nm for nm in self.finals
-                   if float(self.dic["particle"][nm].get("J", 0)) != 0]
+                   if to_spin(self.dic["particle"][nm].get("J", 0)) != 0]
         out = build_tree_event_data(self, kernel_config, chains_by_topo,
                                     momenta, spinful_names=spinful)
         n = momenta.shape[0]
@@ -1208,8 +1213,13 @@ class FlavourTagMix(AmplitudeModel):
         chains_by_topo = {}
         for _, chain in self.full_decay.get_partial_waves():
             chains_by_topo[self.topo_index[chain.topo_id()]] = chain
+        # `J` may be a HALF-INTEGER written as a string ("1/2"), which
+        # `float()` cannot read: a spin-1/2 FINAL (a muon, a nucleon)
+        # is a legitimate daughter, so parse through the same
+        # `to_spin` the LS enumeration uses.
+        from tabpwa.helicity_angle import to_spin
         spinful = [nm for nm in self.finals
-                   if float(self.dic["particle"][nm].get("J", 0)) != 0]
+                   if to_spin(self.dic["particle"][nm].get("J", 0)) != 0]
         out = build_tree_event_data(self, kernel_config, chains_by_topo,
                                     momenta, spinful_names=spinful,
                                     chunk=chunk)

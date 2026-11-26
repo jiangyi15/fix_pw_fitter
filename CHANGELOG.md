@@ -360,6 +360,14 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   partial-wave/`J` metadata raises — an unexpected
   `RuntimeError`/`NotImplementedError` from a model's own code propagates out
   of `build_kernel_config()` instead of being hidden.
+- A config with a spin-1/2 **final** (`J: 1/2` — a muon, a nucleon) could not
+  build its event arrays: the builder selected the spinful finals with
+  `float(particle["J"])`, which cannot read the string form the partial-wave
+  enumeration accepts, so `set_data`/`generate_phsp`/toy generation died with
+  `ValueError: could not convert string to float: '1/2'` before any kernel ran.
+  Both builders now parse `J` through the same `to_spin` the wave enumeration
+  uses.  (The shipped half-integer fixture's `N` is such a final and could not
+  generate phase space before.)
 - A Clebsch–Gordan call with a projection outside `|m| <= j` crashed instead of
   being zero: the legality test checked only the integer/half-integer parity, so
   `cg(… | 0, 1)` reached `_lf(-2)` and returned `None`, surfacing as

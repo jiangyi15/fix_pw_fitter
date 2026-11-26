@@ -149,3 +149,20 @@ def test_to_spin_spells_the_spins_the_config_uses():
     """`"1/2"`, `0.5` and `Fraction(1, 2)` are the same spin (the reader is one)."""
     assert to_spin("1/2") == to_spin(0.5) == to_spin(Fraction(1, 2))
     assert to_spin(1) == Fraction(1, 1)
+
+
+def test_a_half_integer_final_reaches_the_event_builder():
+    """`J: "1/2"` on a FINAL must survive `build_event_data`.
+
+    The event builder used to select its spinful finals with
+    `float(particle["J"])`, which cannot read the string form the LS
+    enumeration accepts — so a muon/nucleon final died with
+    `ValueError: could not convert string to float: '1/2'` before any kernel
+    ran.  The fixture's `N` is exactly such a final.
+    """
+    f = Fitter(CFG)
+    f.apply_constrains()
+    ev = f.generate_phsp(8, seed=1)
+    assert ev["mass"].shape[0] == 8
+    assert np.isfinite(ev["angle"]).all()
+    assert ev["angle"].shape[-1] == 4          # the fixture's angle columns
