@@ -114,6 +114,14 @@ def cg(j1, m1, j2, m2, j3, m3):
     if (J1 - M1) % 2 or (J1 + M1) % 2 or (J2 - M2) % 2 or (J2 + M2) % 2 \
             or (J3 - M3) % 2 or (J3 + M3) % 2:
         return 0.0
+    # |m| <= j.  The parity test above is NOT enough: `J3 - M3` is EVEN for an
+    # out-of-range projection too (e.g. J3=0, M3=2 differ by two), and
+    # `_lf(J3 - M3) = _lf(-2)` then returns None, which surfaced as
+    # `TypeError: unsupported operand type(s) for +: 'NoneType' and 'float'`
+    # from a (l=1, s=0) wave (e.g. phi -> mu+ mu- with both muons' declared P
+    # at -1).
+    if abs(M1) > J1 or abs(M2) > J2 or abs(M3) > J3:
+        return 0.0
     if M1 + M2 != M3:
         return 0.0
     if not (abs(J1 - J2) <= J3 <= J1 + J2):

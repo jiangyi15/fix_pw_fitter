@@ -404,3 +404,20 @@ def test_amplitude_vectorized_matches_scalar():
                     a = amplitude(tree, wave, ang, lam, (0, 0, 0))
                     worst = max(worst, abs(a - V[i]))
                 assert worst < 1e-12
+
+
+def test_cg_treats_an_out_of_range_projection_as_zero():
+    """`|m| > j` is ZERO, not a `None`.
+
+    The parity filter alone let an out-of-range projection through — `J3 - M3`
+    is even there too — and `_lf(J3 - M3) = _lf(-2)` returned None, which
+    surfaced as `TypeError: unsupported operand type(s) for +: 'NoneType' and
+    'float'`.  The first two calls are the two shapes a `(l=1, s=0)` wave
+    actually makes (phi -> mu+ mu- with both muons declared `P: -1`: `cg1` at
+    the phi vertex, `cg2` at the top), and both CRASHED on the previous code.
+    """
+    assert cg(Fraction(1, 2), Fraction(1, 2), Fraction(1, 2),
+              Fraction(1, 2), 0, 1) == 0.0
+    assert cg(1, 0, 0, -1, 1, -1) == 0.0
+    assert cg(1, 1, 1, 0, 0, 1) == 0.0
+    assert cg(1, 2, 1, 0, 1, 2) == 0.0

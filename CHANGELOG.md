@@ -360,6 +360,13 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   partial-wave/`J` metadata raises — an unexpected
   `RuntimeError`/`NotImplementedError` from a model's own code propagates out
   of `build_kernel_config()` instead of being hidden.
+- A Clebsch–Gordan call with a projection outside `|m| <= j` crashed instead of
+  being zero: the legality test checked only the integer/half-integer parity, so
+  `cg(… | 0, 1)` reached `_lf(-2)` and returned `None`, surfacing as
+  `TypeError: unsupported operand type(s) for +: 'NoneType' and 'float'`.  A
+  `(l = 1, s = 0)` wave does exactly that (`phi -> mu+ mu-` with both muons'
+  declared `P` at `-1` produces that wave), so such a config could not build.
+  `cg` now enforces `|m| <= j`.
 - `fd_hess` divided a Hessian COLUMN by the step of its ROW
   (`/ (2*eps)` with a per-slot `eps` array), so `compute_numerical_hessian(
   space="bounded")` was wrong on the off-diagonals once the bounded values had
