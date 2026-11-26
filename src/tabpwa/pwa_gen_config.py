@@ -79,7 +79,10 @@ def drop_unit_factors(kc):
     The axis is SHARED, so a factor that is the identity in only some waves is
     NOT dropped (a partial drop would silently mis-align the remaining
     factors); ``kc`` itself is returned in that case, and whenever nothing is
-    droppable, so existing configs are bit-identical.
+    droppable, so existing configs are bit-identical.  When EVERY factor is
+    droppable the axis is NOT emptied: the FIRST factor is kept, so the config
+    has ``n_res == 1`` with the constant row (an all-constant chain is a valid
+    shape; ``n_res == 0`` is not) and the amplitude is unchanged.
 
     The mass COLUMNS are NOT touched: ``num_m_index`` / ``basis_m_index`` stay
     STRUCTURAL indices into the event ``mass`` array (which still carries a
@@ -145,9 +148,12 @@ def drop_unit_factors(kc):
     keep = np.ones(n_res, bool)
     keep[drop] = False
     if not keep.any():
-        # never empty the axis: a config with no factor left is refused by the
-        # builder, and dropping everything here would be a silent no-op shape
-        return kc
+        # Never empty the axis: a flat config with no factor left has no shape
+        # the builder/kernels represent.  Keep exactly ONE (the FIRST), so an
+        # all-constant chain is `n_res == 1` rather than the declared count.
+        # The kept factor is the constant row, so the amplitude is unchanged;
+        # the rule is about the SHAPE, not the numbers.
+        keep[0] = True
 
     out = {**kc}
     for key in ("num_table", "num_m_index"):

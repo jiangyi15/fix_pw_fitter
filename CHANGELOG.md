@@ -167,8 +167,37 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   dict and the matrix were always in different frames and nothing said so.
   `save_hessian(..., space="bounded")` saves the physical one standalone.
 
+### Added (narrow-width factor)
+
+- `model: delta` is a new particle model for the narrow-width approximation:
+  the factor is the constant 1 (like `skip`) **and** the phase-space generator
+  fixes its invariant mass at the declared `mass_gen` (default `mass`),
+  flattening every other intermediate into its parent.  Both halves belong in
+  one declaration because a pinned sample only normalises a model that
+  vanishes away from the pin, while a constant amplitude needs the full mass
+  range — stating them together removes the chance of pairing the wrong
+  sample with the amplitude.  `mass` is
+  required (a build-time constant, not a fit parameter) and `width` is ignored
+  (a point has none).  `mass_gen` (default `mass`) separates the two jobs: it
+  is the generator's pin, i.e. the invariant mass the sample carries, while
+  `mass` stays the model's `q0` reference.  Several `delta` nodes in one chain
+  are pinned independently — both at the same level (two delta daughters of
+  one resonance) and nested.  The chain must be binary: a three-element
+  `decay:` list is not a three-body amplitude: its third daughter does not
+  enter the (l, s)/parity enumeration or the angular factor.  With no `delta`
+  in a chain the generated sample is unchanged.
+
 ### Changed
 
+- `drop_unit_factors` keeps exactly ONE factor when every factor is the
+  identity, so an all-constant chain (all `skip`/`delta`) has `n_res == 1`
+  with the constant row instead of the declared factor count.  An empty axis is
+  not a shape the builder accepts, and the declared count made a chain with no
+  dynamics look like that many resonances.  The kept factor is exactly 1, so
+  the numbers do not move (P is unchanged, gated bit-for-bit against
+  `drop_unit: false` on the shipped constant rows).  A visible consequence: an
+  all-constant chain is now accepted by the `n_res == 1` kernels, which used to
+  refuse its declared `n_res == 2` shape.
 - Bounds are now the SINE transform, `y = bias + k·sin(x/k)` on
   `|x| ≤ k·π/2` (the map MINUIT and every stepping minimizer of that family
   uses), replacing the arctan: the edge is the FINITE `x = ±k·π/2` instead of

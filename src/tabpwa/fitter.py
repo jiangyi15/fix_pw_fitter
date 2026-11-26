@@ -759,9 +759,13 @@ class Fitter:
             f.set_phsp(phsp)
             f.set_data(data)
 
-        The sample is TOPOLOGY-INDEPENDENT — flat phase space depends only on the
-        final masses, and every chain of one decay carries the same finals — so
-        the first chain is the representative.
+        The MEASURE is topology-independent — flat phase space depends only on
+        the final masses, and every chain of one decay carries the same finals —
+        so one chain is the representative.  What is NOT topology-independent
+        is a pinned mass: ``model: delta`` changes the measure, so
+        :meth:`~tabpwa.amp_model.AmplitudeModel.phsp_chain` refuses chains that
+        disagree about which nodes are pinned (they would share one sample that
+        can only normalise one of them).
 
         Returns the sample (the event buffer :meth:`set_phsp` takes, or with
         ``momenta=True`` the raw ``(n_events, n_finals, 4)`` array in the model's
@@ -789,7 +793,7 @@ class Fitter:
             raise ValueError(
                 "generate_phsp: bkg= describes the EVENT BUFFER, so it cannot "
                 "be combined with momenta=True")
-        chain = self.decay_tree.partial_waves()[0][1]
+        chain = self.model.phsp_chain()
         mom = generate_pwa_phsp(self.model, chain, n_events, seed=seed,
                                 top_p=top_p)
         st = PhspStats(n_events=int(n_events), n_finals=int(mom.shape[1]),

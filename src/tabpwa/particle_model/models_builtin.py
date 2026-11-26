@@ -4,6 +4,8 @@ Each model registers itself via the ``@register_model`` decorator
 and is available through ``build_particle(model=...)``.
 """
 
+import math
+
 import numpy as np
 from .base import BaseModel, BasisModel, register_model
 from tabpwa.param_constraint import Transform
@@ -269,6 +271,71 @@ class SkipModel(BasisModel):
 
     def amp_raw(self, m, params=None):
         return np.ones_like(np.asarray(m, dtype=float), dtype=complex)
+
+
+@register_model("delta")
+class DeltaModel(SkipModel):
+    """A factor whose invariant mass is a POINT — the narrow-width declaration.
+
+    ``model: delta`` states BOTH halves at once, because they must agree:
+
+    * the phase-space GENERATOR nests this node as
+      ``(mass_gen, [daughters])`` and flattens every other intermediate, so the
+      sample carries that mass exactly and the remaining mass columns stay
+      phase-space variables (``tabpwa.pwa_build._pinned_mass_tree`` reads
+      ``pins_mass``);
+    * the AMPLITUDE is the constant 1, exactly like ``skip`` (the flat config
+      drops the factor), so the model is non-zero only where the sample lives.
+
+    Those two belong together: a constant amplitude over the FULL mass range
+    needs the flat sample, and a pinned sample needs an amplitude that vanishes
+    away from the pin — a zero-width factor.  Declaring it once removes the
+    chance of pairing the wrong sample with the wrong amplitude.
+
+    TWO masses, two jobs (``mass`` is required):
+
+    * ``mass`` — the MODEL's mass: the ``q0`` reference of the running width /
+      barrier factors, and the value a parent's ``q0`` reads.  This is the
+      number the amplitude's conventions are written against.
+    * ``mass_gen`` — the GENERATOR's pin, i.e. the invariant mass the sample
+      carries.  Defaults to ``mass``; set it only when the sample must be
+      generated at a different point than the model's reference (e.g. a
+      width defined at one mass and events produced at another).  It is
+      validated against the daughters by the phase-space compiler.
+
+    Neither is a fit parameter: moving either would move the sample, so both
+    are BUILD-TIME constants.  A ``width`` in the config is IGNORED — a point
+    has none — so a config written for a BW can switch models without editing
+    two lines.
+    """
+    pins_mass = True
+
+    def __init__(self, name, **kwargs):
+        super().__init__(name, **kwargs)
+        if "mass" not in self.kwargs:
+            raise ValueError(
+                f"model: delta needs `mass` — the fixed invariant mass of "
+                f"{name!r} (a point has no width to derive one from)")
+        vals = {"mass": self.kwargs["mass"]}
+        if "mass_gen" in self.kwargs:
+            vals["mass_gen"] = self.kwargs["mass_gen"]
+        for key, raw in vals.items():
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"model: delta `{key}` must be a number, got {raw!r}"
+                ) from None
+            if not (math.isfinite(val) and val > 0):
+                raise ValueError(
+                    f"model: delta `{key}` must be finite and > 0, got {raw!r}")
+            vals[key] = val
+        self._mass_gen = vals.get("mass_gen", vals["mass"])
+
+    @property
+    def pinned_mass(self):
+        """The invariant mass the GENERATOR pins (``mass_gen``, else ``mass``)."""
+        return self._mass_gen
 
 
 # ── Coupled-channel Flatté ───────────────────────────────────────

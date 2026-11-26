@@ -317,6 +317,37 @@ class AmplitudeModel(BaseModel):
                     return decay.core._model
         raise ValueError(f"Particle '{name}' not found in config")
 
+    def phsp_chain(self):
+        """The chain the phase-space SAMPLE is generated from, VALIDATED.
+
+        One sample serves every chain of the fit, so it can be right only if
+        the chains agree about WHICH nodes are pinned: a ``model: delta`` mass
+        changes the measure, while a plain model pins nothing and every
+        grouping gives the same flat sample.  A replacement list that mixes a
+        ``delta`` with a width model (``R: [k_delta, k_bwr]``) would otherwise
+        normalise one of them over a sub-manifold, silently — so it is refused
+        here, where the sample's owner is the model.
+        """
+        from tabpwa.pwa_build import pinned_nodes
+
+        waves = self.full_decay.get_partial_waves()
+        chain = waves[0][1]
+        pins = pinned_nodes(self, chain)
+        seen = {id(chain)}
+        for _ls, ch in waves[1:]:
+            if id(ch) in seen:
+                continue
+            seen.add(id(ch))
+            other = pinned_nodes(self, ch)
+            if other != pins:
+                raise ValueError(
+                    "phase space: the chains of this decay disagree about the "
+                    f"pinned masses ({pins} vs {other}), but they share ONE "
+                    "sample.  A `model: delta` must replace the same node in "
+                    "EVERY chain of its replacement list (or in none); "
+                    "otherwise one chain's norm integrates a sub-manifold.")
+        return chain
+
     def particle_bw_params(self, name, resolved):
         """``(bw_fun, param_names)`` for a Breit-Wigner pole report.
 

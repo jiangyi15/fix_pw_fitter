@@ -367,7 +367,7 @@ def toy_pwa_generate(fitter, n_data, seed=None, batch_size=20000,
         print(f"toy seed = {s}")
 
     model, kc = fitter.model, fitter.kernel_config
-    chain = fitter.decay_tree.partial_waves()[0][1]
+    chain = fitter.model.phsp_chain()
 
     def events(n, seed):
         """Momenta -> this model's event buffer (its own hook, so every model
@@ -606,7 +606,7 @@ def generate_toy_bg(fitter, x0, n_data, *, purity=None, bg=None, seed=None,
     # reach a budget that costs ~6 s in large ones.  The batch GROWS while the
     # answer is still "zero", so a narrow support still gets its small probes.
     flat_batch = 64
-    chain = fitter.decay_tree.partial_waves()[0][1]
+    chain = fitter.model.phsp_chain()
     while have < n_bg:
         loops += 1
         if loops > 100_000:

@@ -1,0 +1,72 @@
+# TWO pinned masses at the same level, inside a BINARY chain:
+#
+#     B+ -> X K+ ;  X -> D*+ D*- ;  D*+ -> D0 pi+ ;  D*- -> D0bar pi-
+#
+# BOTH D* are `model: delta`, so the generator nests BOTH as `(mass, [D0, pi])`
+# and the sample carries m(D0 pi+) = m(D0bar pi-) = 2.01026 exactly.  X is a
+# real (BWR) factor, so its D*D* mass stays a phase-space variable.
+#
+# The chain is BINARY all the way down ON PURPOSE: the decay grammar and the
+# angular amplitude are two-body (`Decay.get_ls_list` / `helicity_angle.
+# tree_info` / `decay_angles_vectorized` all read `outs[0]`, `outs[1]`), so a
+# `decay: [A, B]` two-body split is what makes the amplitude the sequential
+# one.  A three-element list (`Bp: [D*+, D*-, K]`) is NOT a three-body
+# amplitude: its third daughter enters neither the (l, s)/parity enumeration
+# nor the angular factor.
+amp_model: pwa_gen
+
+data:
+  dat_order: [D0, pip, D0bar, pim, Kp]
+
+decay:
+  Bp: [Xst, Kp]
+  Xst: [DstarP, DstarM]
+  DstarP: [D0, pip]
+  DstarM: [D0bar, pim]
+
+particle:
+  $top: Bp
+  $finals: [D0, pip, D0bar, pim, Kp]
+  Xst: [k_x]
+  DstarP: [k_dstarP]
+  DstarM: [k_dstarM]
+  Bp:
+    J: 0
+    P: -1
+    mass: 5.27934
+  D0:
+    J: 0
+    P: -1
+    mass: 1.86484
+  pip:
+    J: 0
+    P: -1
+    mass: 0.13957039
+  D0bar:
+    J: 0
+    P: -1
+    mass: 1.86484
+  pim:
+    J: 0
+    P: -1
+    mass: 0.13957039
+  Kp:
+    J: 0
+    P: -1
+    mass: 0.493677
+  k_x:
+    J: 1
+    P: -1
+    mass: 4.191
+    width: 0.070
+    model: BWR
+  k_dstarP:
+    J: 1
+    P: -1
+    mass: 2.01026
+    model: delta
+  k_dstarM:
+    J: 1
+    P: -1
+    mass: 2.01026
+    model: delta

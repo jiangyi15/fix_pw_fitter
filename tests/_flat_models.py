@@ -165,6 +165,9 @@ CONFIGS = {
 #: no leaf case; it is a MODEL case (``MODELS["spline_c_idx"]``) and its own
 #: file's numbers.
 OWNED_ELSEWHERE = {
+    # a MODEL declaration (the mass pin), not a kc structure
+    "tests/config_pwa_gen_delta.yml": "tests/test_pwa_gen_delta.py",
+    "tests/config_pwa_gen_delta_2.yml": "tests/test_pwa_gen_delta.py",
     "tests/config_pwa_gen_cidx.yml": "tests/test_spline_c_idx.py",
     "tests/config_pwa_gen_cidx_2f.yml": "tests/test_skip_model.py",
     # a SPIN case (`1/2 -> 1/2 0 0`), not a kc structure: the leaf reads
@@ -283,6 +286,9 @@ MODELS = {
     # -- the degenerate / unit-denominator shapes --------------------------
     "one": _m({"model": "one"}, 1, 1, ("one",), (1, 1, 2000), [(0, 0, 1)]),
     "skip": _m({"model": "skip"}, 1, 1, ("one",), (1, 1, 2000), [(0, 0, 1)]),
+    # a mass POINT: the kc is the same constant factor as `skip`; the pin is a
+    # generator declaration, not a kernel row (see tests/test_pwa_gen_delta.py)
+    "delta": _m({"model": "delta"}, 1, 1, ("one",), (1, 1, 2000), [(0, 0, 1)]),
     # -- multi-row denominators built from their own polynomial rows --------
     "RhoOmega": _m({"model": "RhoOmega"}, 1, 3,
                    ("k2_s0", "one", "k2_width_t"), (1, 1, 2000),

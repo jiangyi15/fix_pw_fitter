@@ -66,6 +66,39 @@ def test_drop_unit_drops_the_identity_factor():
     assert f.model.n_res == 2 and f.model.decay_tree.n_res == 2
 
 
+def test_an_all_identity_axis_keeps_exactly_one_factor():
+    """Every factor constant: keep the FIRST, so the axis is ``n_res == 1``.
+
+    An empty factor axis is not a shape the builder/kernels represent, and
+    returning the declared count leaves an all-constant chain looking like two
+    resonances.  The kept factor is the constant row, so the amplitude cannot
+    move — checked by rebuilding with ``drop_unit: false`` and comparing P.
+    """
+    d = _cfg(CFG, amp_model="pwa_gen")
+    d["particle"]["c"] = {"J": 1, "P": -1, "mass": 0.775, "width": 0.149,
+                          "model": "skip"}
+    on = Fitter(d, backend="numpy_flat")
+    off = Fitter({**d, "drop_unit": False}, backend="numpy_flat")
+    kc = on.kernel_config
+    assert kc["num_table"].shape[1] == 1          # not the declared 2
+    assert kc["gamma_matrix"].shape[1] == 1
+    assert kc["basis_table"].shape[0] == 1
+    assert kc["den_names"] == ["one"]
+    # the FIRST factor survives, with its own STRUCTURAL mass column
+    assert set(np.unique(np.asarray(kc["num_m_index"]))) == {0}
+
+    ev = on.generate_phsp(150, seed=3)
+    P = []
+    for f in (on, off):
+        f.set_phsp(ev)
+        f.set_data(ev)
+        params = f.build_params(f.initial_values(seed=1))[0]
+        norm, _ = f._compute_norm_batched(params)
+        P.append(f.backend.compute(params, f._data_holder, norm=norm,
+                                   return_p=True)[2])
+    assert np.array_equal(P[0], P[1])
+
+
 @pytest.mark.parametrize("path", ["tests/config_pwa_gen.yml",
                                   "tests/config_pwa_gen_km.yml",
                                   "tests/config_pwa_gen_mb.yml",

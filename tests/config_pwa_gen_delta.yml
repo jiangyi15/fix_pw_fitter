@@ -1,0 +1,58 @@
+# A 4-body chain with ONE pinned mass (`model: delta`):
+#
+#     B+ -> psi(4160) K+ ; psi -> D*+ D- ; D*+ -> D0 pi+
+#
+# The D* is a MASS POINT: the phase-space generator nests it as
+# `(2.01026, [D0, pi])` and the amplitude is the constant 1, so the pinned
+# sample and the model cannot disagree.  The psi is NOT pinned — its invariant
+# mass stays a phase-space variable (measured: mean 4.32, range 3.89-4.78) —
+# because a non-delta intermediate is flattened into its parent vertex.
+#
+# `model: delta` is also why the D* carries no `width`: a point has none.
+amp_model: pwa_gen
+
+data:
+  dat_order: [D0, pip, Dm, Kp]
+
+decay:
+  Bp:
+    - [psi4160, Kp]
+  psi4160: [Dstar, Dm]
+  Dstar: [D0, pip]
+
+particle:
+  $top: Bp
+  $finals: [D0, pip, Dm, Kp]
+  psi4160: [k_psi]
+  Dstar: [k_dstar]
+  Bp:
+    J: 0
+    P: -1
+    mass: 5.27934
+  D0:
+    J: 0
+    P: -1
+    mass: 1.86484
+  pip:
+    J: 0
+    P: -1
+    mass: 0.13957039
+  Dm:
+    J: 0
+    P: -1
+    mass: 1.86966
+  Kp:
+    J: 0
+    P: -1
+    mass: 0.493677
+  k_psi:
+    J: 1
+    P: -1
+    mass: 4.191
+    width: 0.070
+    model: BWR
+  k_dstar:
+    J: 1
+    P: -1
+    mass: 2.01026
+    model: delta

@@ -236,6 +236,84 @@ def _chain_is_three_body(chain):
     return sub.core.name in names
 
 
+def _pinned_mass_tree(model, chain):
+    """``(mass_tree, leaf_names, any_pinned)`` for a chain with ``model: delta``.
+
+    Only a DELTA node is a mass POINT: it is nested as
+    ``(pinned_mass, [daughters])`` (the ``phasespace`` pin syntax).  Every
+    OTHER intermediate is FLATTENED into its parent, so its invariant mass
+    stays a phase-space variable — the correct measure both when a
+    finite-width resonance sits above it and when the whole sample is just the
+    flat n-body one (no delta anywhere).
+
+    A delta node's mass comes from the MODEL (``pinned_mass``), not from the
+    particle table: the model is the declaration that reads it as a point.
+    The model is read from THIS chain's own particle (``dec.core._model``) — a
+    direct read, instead of scanning every chain for a name.
+    """
+    by_name = {dec.core.name: dec for dec in chain.decays}
+    leaves = []
+    state = {"pinned": False}
+
+    def kids(dec):
+        out = []
+        for o in dec.outs:
+            sub = by_name.get(o.name)
+            if sub is None:                      # a final
+                out.append(_require_mass(model, o.name))
+                leaves.append(o.name)
+                continue
+            mdl = getattr(sub.core, "_model", None)
+            if mdl is None:                      # a hand-built chain
+                mdl = model.particle_model(o.name)
+            if getattr(mdl, "pins_mass", False):
+                state["pinned"] = True
+                out.append((mdl.pinned_mass, kids(sub)))
+            else:                                # not a point: flatten
+                out.extend(kids(sub))
+        return out
+
+    tree = kids(chain.decays[0])
+    return tree, leaves, state["pinned"]
+
+
+def _freeze(x):
+    """Make a nested mass tree hashable for ``_compiled_phsp``'s cache key."""
+    if isinstance(x, (list, tuple)):
+        return tuple(_freeze(v) for v in x)
+    return x
+
+
+def pinned_nodes(model, chain):
+    """``{frozenset(descendant FINAL names): pinned mass}`` for one chain.
+
+    A pinned node is identified by its DESCENDANT LEAVES, not by its name: a
+    replacement list (``R: [k1, k2]``) renames the node but leaves the measure
+    alone, so two chains that pin the same subtree at the same mass agree.
+    The chains of one decay share ONE phase-space sample, so this is what
+    :meth:`AmplitudeModel.phsp_chain` compares before choosing it.
+    """
+    by_name = {d.core.name: d for d in chain.decays}
+    out = {}
+
+    def walk(name):
+        d = by_name.get(name)
+        if d is None:                            # a final
+            return {name}
+        kids = set()
+        for o in d.outs:
+            kids |= walk(o.name)
+        mdl = getattr(d.core, "_model", None)
+        if mdl is None:                          # a hand-built chain
+            mdl = model.particle_model(d.core.name)
+        if getattr(mdl, "pins_mass", False):
+            out[frozenset(kids)] = float(mdl.pinned_mass)
+        return kids
+
+    walk(chain.decays[0].core.name)
+    return out
+
+
 def generate_pwa_phsp(cfg, chain, n_events, seed=None, weights_out=False,
                       batch=200_000, top_p=None):
     """Flat phase space of ``chain`` — any topology.
@@ -248,16 +326,18 @@ def generate_pwa_phsp(cfg, chain, n_events, seed=None, weights_out=False,
       takes the general two-body fold, which is the topic of this module's
       header.
 
-    ``cfg`` is an ``AmplitudeModel``/``Config`` — it must expose ``dic`` (the
-    particle table) and ``finals``; a plain dict is NOT accepted.  Returns
+    ``cfg`` is an ``AmplitudeModel``/``Config``.  It must expose ``dic`` (the
+    particle table), ``finals`` and the particle MODELS: a ``model: delta``
+    node pins its mass (so the models ARE consulted), and a plain dict of the
+    YAML is NOT accepted.  Returns
     ``(n_events, n_finals, 4)`` 4-momenta ``(E, px, py, pz)`` in ``cfg.finals``
     order, in the top rest frame — or in the frame the top's momentum names
     when ``top_p`` is given (a ``(n, rng) -> (n, 3)`` callable in GeV/c, e.g.
     :func:`tabpwa.phasespace.fix_beam`; optionally ``(momenta, weights)``).
 
-    The particle MODELS are never consulted — only topology and final masses —
-    so a node with ``model: skip`` needs no case: its invariant mass is a
-    sampled variable like any other internal node's.
+    A node that does NOT pin its mass is flattened into its parent, so
+    ``model: skip`` needs no case: its invariant mass is a sampled variable
+    like any other internal node's.  Only ``model: delta`` changes the walk.
     """
     _check_distinct_finals(chain)
     if n_events < 0:
@@ -268,6 +348,17 @@ def generate_pwa_phsp(cfg, chain, n_events, seed=None, weights_out=False,
         # array to concatenate")
         empty = np.empty((0, len(getattr(cfg, "finals", []) or []), 4))
         return (empty, np.ones(0)) if weights_out else empty
+    tree, leaves, pinned = _pinned_mass_tree(cfg, chain)
+    if pinned:
+        # a delta node fixes its mass in the SAMPLE; the amplitude (constant,
+        # like `skip`) is then non-zero only where the sample lives
+        m_top = _require_mass(cfg, chain.decays[0].core.name)
+        mom_list = _compiled_phsp(m_top, _freeze(tree)).generate(
+            n_events, seed=seed, weights_out=False, batch=batch, top_p=top_p)
+        by_name = dict(zip(leaves, mom_list))
+        finals = list(getattr(cfg, "finals", None) or leaves)
+        out = np.stack([by_name[f] for f in finals], axis=1)
+        return (out, np.ones(len(out))) if weights_out else out
     if _chain_is_three_body(chain):
         if top_p is not None:
             # the closed form is a frozen fast path; do not silently ignore a

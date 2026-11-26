@@ -1094,11 +1094,42 @@ and `basis_m_index` keep their STRUCTURAL values — they ARE the mass column (`
 is remapped and the event buffer keeps a column per structural factor (`pwa_build` and `read_var` stay
 structural; the kernel simply never reads the dropped column).  A factor that is 1 in only SOME waves is
 LEFT ALONE (the axis is shared), and `drop_unit_factors` returns `kc` ITSELF when nothing is droppable, so
-every existing config is bit-identical.  `model.n_res` / `decay_tree.n_res` stay the STRUCTURAL `n_decay − 1`.
+every existing config is bit-identical.  When EVERY factor is droppable the axis is NOT emptied — the FIRST
+factor is kept, so an all-constant chain is `n_res == 1` with the constant row (`n_res == 0` is not a shape
+the builder/kernels represent, and the declared count made it look like that many resonances); the numbers
+cannot move, because the kept factor is the constant 1.  `model.n_res` / `decay_tree.n_res` stay the
+STRUCTURAL `n_decay − 1`.
 A config switches it off with `drop_unit: false`, which keeps every factor — the reference the drop has to
 agree with (same P, Q within 1e-13).  `skip` is `pwa_gen` only: on the plain `pwa` path it declares no
 running width, so that guard is the error.  `one` is NOT this — numerically 1 but occupying a slot, so its
 users' configs are untouched.
+
+**`delta`** (`model: delta`) is the NARROW-WIDTH declaration: a factor whose
+invariant mass is a point.  It states BOTH halves, because they must agree —
+the phase-space GENERATOR nests the node as `(mass_gen, [daughters])` (TFPWA's
+`phasespace` pin syntax) and FLATTENS every other intermediate, while the
+AMPLITUDE is the constant 1 exactly like `skip` (so the factor is dropped by
+`drop_unit_factors` too).  A pinned sample over a mass-dependent amplitude, or
+a constant amplitude over a pinned sample, would normalise the model over a
+sub-manifold; one declaration removes that choice.  `mass` is REQUIRED and is the MODEL's reference (the `q0` of the running
+width / barrier factors, and what a parent's `q0` reads); `mass_gen`
+(default: `mass`) is the GENERATOR's pin — the invariant mass the SAMPLE
+carries — so a width defined at one mass can be generated at another.  Both are
+BUILD-TIME constants, not fit parameters: moving either would move the sample.
+A `width` is ignored (a point has none).  The walk that builds the tree is
+`pwa_build._pinned_mass_tree`, and `generate_pwa_phsp` takes that path only when
+some node pins its mass — with no `delta` in the chain the sample is the same
+flat n-body (or 3-body closed-form) sample as before.  SEVERAL delta nodes in
+one chain are pinned independently — at the same level (two delta daughters of
+one resonance, e.g. `B+ -> X K+, X -> D*+ D*-` with both `D* -> D0 pi` columns
+exact) and nested (a delta inside a delta), because the walk recurses.  Such a
+chain must be BINARY: the decay grammar and the angular amplitude are two-body
+(`Decay.get_ls_list`, `helicity_angle.tree_info`, `decay_angles_vectorized` all
+read `outs[0]`/`outs[1]`), so a three-element `decay:` list is NOT a 3-body
+amplitude — its third daughter enters neither the (l, s)/parity enumeration nor
+the angular factor.  Fixtures
+`tests/config_pwa_gen_delta.yml` (one pin), `tests/config_pwa_gen_delta_2.yml`
+(two at the same level) / `tests/test_pwa_gen_delta.py`.
 
 #### Complex cubic spline in the numerator (`model: spline_c_idx`)
 
@@ -1279,6 +1310,11 @@ Fitter (orchestrator) — owns constraints + numpy data (_data_np, _phsp_np)
 standalone value object `tabpwa.decay_tree.DecayTree` — structure, chains,
 stable topology index, and the `data.identical_particles` / `cp_particles`
 symmetry declarations (`n_perm` / `n_cp` / `n_blocks` + `block_orders()`).
+**A vertex is TWO-body in the amplitude**: `Decay.get_ls_list`,
+`helicity_angle.tree_info` and `decay_angles_vectorized` read `outs[0]`/`outs[1]`
+only, so a three-element entry is a 2-of-3 SPECTATOR shape (by design in
+`config_pwa_gen_mb`/`_mb2`/`_cidx_2f` and `config_skip`/`_one`), never a
+three-body angular amplitude.
 `BaseModel` holds the interpreted physics (DecayTree + index/tables + base
 kernel config).  Layer direction is `config_loader -> base_model ->
 decay_tree`, plus `amp_model -> base_model`; `base_model` is a leaf w.r.t.
