@@ -685,8 +685,11 @@ class BaseModel:
             _topj0 = to_spin(first_chain.decays[0].core.J) == 0
             ret["variables"] = canonical_variables(_nv, top_j0=_topj0)
             ret["top_j0"] = bool(_topj0)
-        except Exception:
-            pass
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            # no partial-wave/``J`` metadata to derive the canonical variables
+            # from.  Record WHY, so ``Fitter.angular_moments`` names the cause
+            # instead of failing deep inside the angle metric.
+            ret["variables_unavailable"] = f"{type(exc).__name__}: {exc}"
         return ret
 
     def build_all_index(self):

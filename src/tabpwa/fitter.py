@@ -1361,10 +1361,17 @@ class Fitter:
         moment-method solve — see :meth:`solve_ckck`."""
         from .angular_metric import AngularMoments
         kc = self.kernel_config
+        kinds = [kind for _, kind in kc.get("variables", [])]
+        if not kinds and kc["angle_k"].shape[1] > 0:
+            why = kc.get("variables_unavailable")
+            raise RuntimeError(
+                "angular_moments: the model provided no canonical-variable "
+                "metadata (one 'phi'/'theta' kind per angle column)"
+                + (f" — {why}" if why else "")
+                + "; the moment method cannot integrate without it")
         return AngularMoments(kc["matrix_angle"],
                               int(kc.get("n_proj_base", 1)),
-                              kc["angle_k"], kc["angle_b"],
-                              [kind for _, kind in kc.get("variables", [])])
+                              kc["angle_k"], kc["angle_b"], kinds)
 
     def solve_ckck(self, data_angles, weights=None):
         """Wave-pair coefficients ``ck ck'*`` from toy data — the

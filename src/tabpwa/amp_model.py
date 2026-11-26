@@ -541,8 +541,13 @@ class PWAGen(PWA):
             topj0 = to_spin(first.decays[0].core.J) == 0
             kc["variables"] = canonical_variables(nv, top_j0=topj0)
             kc["top_j0"] = bool(topj0)
-        except Exception:
-            pass
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            # a basis-only config has no partial-wave / ``J`` metadata to derive
+            # the canonical variables from, and nothing on the ``pwa_gen`` path
+            # reads the key.  Record WHY rather than dropping it silently: a
+            # consumer that DOES need it (``Fitter.angular_moments``) then names
+            # the cause instead of failing deep inside the angle metric.
+            kc["variables_unavailable"] = f"{type(exc).__name__}: {exc}"
         self._pg_kc = kc
         return kc
 

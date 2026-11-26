@@ -337,6 +337,14 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   it and the CLI runs clean.  Nothing changes for a user except the warning;
   internally, `tabpwa.backends.auto_backend` no longer re-exports the three
   helpers (it was their only user).
+- `Fitter.angular_moments()` names a model that provides no canonical-variable
+  metadata (one `phi`/`theta` kind per angle column) instead of failing inside
+  the angle metric; both builders (`base_model` for `pwa`, `amp_model` for
+  `pwa_gen`) record WHY the metadata is absent instead of dropping the failure
+  silently.  The exception they swallow is now the narrow set a model without
+  partial-wave/`J` metadata raises — an unexpected
+  `RuntimeError`/`NotImplementedError` from a model's own code propagates out
+  of `build_kernel_config()` instead of being hidden.
 - `fd_hess` divided a Hessian COLUMN by the step of its ROW
   (`/ (2*eps)` with a per-slot `eps` array), so `compute_numerical_hessian(
   space="bounded")` was wrong on the off-diagonals once the bounded values had

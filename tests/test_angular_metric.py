@@ -126,3 +126,22 @@ def test_quad_weighted_norm_vs_mc(basis):
     p = g @ c                                 # P(e) = sum a_a g_a(e)
     mc = np.mean(w * p) * VOLUME
     assert ana == pytest.approx(mc, rel=0.02)
+
+
+def test_angular_moments_names_missing_variable_metadata():
+    """A model without the canonical-variable kinds says so, by name.
+
+    `amp_model` records WHY the metadata is absent (`variables_unavailable`)
+    instead of dropping it with a bare `except: pass`; the consumer must turn
+    that into a message about the model, not an `IndexError` deep inside the
+    angle metric.
+    """
+    from tabpwa import Fitter
+
+    f = Fitter("tests/config_pwa.yml", backend="numpy_pwa")
+    kc = f.kernel_config
+    assert kc["variables"], "the fixture config is expected to provide kinds"
+    kc["variables_unavailable"] = "IndexError: no partial waves"
+    del kc["variables"]
+    with pytest.raises(RuntimeError, match="canonical-variable metadata"):
+        f.angular_moments()
