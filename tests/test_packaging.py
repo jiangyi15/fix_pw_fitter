@@ -102,6 +102,17 @@ def test_no_extra_repeats_a_base_dependency():
         assert not (deps & base), (name, sorted(deps & base))
 
 
+def test_the_barrier_module_is_not_shadowed_by_its_function():
+    """``tabpwa.bw_form_factor`` is the MODULE; the function is ``form_factor``."""
+    import importlib
+
+    mod = importlib.import_module("tabpwa.bw_form_factor")
+    assert not callable(tabpwa.bw_form_factor)
+    assert tabpwa.bw_form_factor is mod
+    assert tabpwa.bw_form_factor.BarrierFactor is tabpwa.BarrierFactor
+    assert tabpwa.form_factor is mod.form_factor
+
+
 def test_the_transform_layer_is_a_leaf():
     """``tabpwa.param`` must not import another ``tabpwa`` module.
 

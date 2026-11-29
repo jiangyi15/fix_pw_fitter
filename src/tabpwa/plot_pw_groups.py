@@ -430,6 +430,7 @@ class PWGroupPlotter:
         ``W[e] = Σ_{j<s} phsp_w·P[e·s+j]``; otherwise (equal rows) they are the
         plain per-event weights.  Call once before :meth:`plot_var`.
         """
+        self.fitter._check_data_loaded()     # first-use loading + named errors
         params, _ = self.fitter.build_params(self.fit_result.x)
 
         raw_total = None

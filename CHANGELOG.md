@@ -294,6 +294,30 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- `Fitter.set_data` / `set_phsp` now validate their columns and are
+  transactional.  `weight`/`bkg` accept a scalar (expanded per event) or a
+  `(n,)` array; any other length raises a named `ValueError` instead of a bare
+  broadcast error on the CPU and a host over-read on the CUDA tiles (a scalar
+  `weight` also made the purity/scale constants use the wrong `Σw`).  A failed
+  `backend.load_data` no longer leaves the new host arrays beside the old (or
+  no) handle: the setters release the previous handle, clear the state, load,
+  and only then publish, so the first-use loader retries the failed dataset.
+  `set_data` now frees the previous data handle (it leaked one device buffer
+  per re-set; `set_phsp` already did).
+- The first-use loader now also serves `Fitter.sum_stream`,
+  `AmplitudeFractions` and `PWGroupPlotter` (each used to receive a `None`
+  handle from a config-declared fitter); the phase-space-only consumers probe
+  `phsp` alone, never the data file.  After `free()` the "not set" error names
+  the arrays still held (`_data_np` / `_phsp_np`) and the call that re-sets
+  them.
+- `VariableRegistry.build_initial` no longer calls `np.random.seed`, so
+  `Fitter.initial_values(seed=…)` stops advancing the caller's global numpy
+  stream; a `RandomState(seed)` reproduces the same values.
+- `tabpwa.bw_form_factor` is the MODULE again (the function alias shadowed it,
+  so `tabpwa.bw_form_factor.BarrierFactor` raised); the function is exported as
+  `tabpwa.form_factor`, and `tabpwa.Boundary` is exported beside
+  `BoundTransform`.  `pyproject.toml` no longer ships the non-existent
+  `cuda/*.cuh` glob.
 - `rho_observables.read_polar` hardcoded the `"r"`/`"i"` slot suffixes, so it
   read the wrong slots under `build_defaults.scope(complex_tail=("rho", "phi"))`
   (or any non-default tail).  It now reads the active `complex_tail()` and

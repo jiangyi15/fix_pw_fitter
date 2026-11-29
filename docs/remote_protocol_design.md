@@ -31,7 +31,8 @@ negotiation, distributed consensus.
 
 **This is the REMOTE, heterogeneous deployment.  For N GPUs in one host (or a
 homogeneous cluster, launched with `mpiexec`, no server program) see the
-companion draft `docs/mpi_backend.md` — the two are alternatives, not layers.**
+implemented co-located backend (`docs/mpi_backend.md`) — the two are
+alternatives, not layers.**
 
 ## 2. Terminology
 

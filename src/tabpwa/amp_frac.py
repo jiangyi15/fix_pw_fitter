@@ -102,6 +102,7 @@ class AmplitudeFractions:
         """
         f = self.fitter
         if not self._given:
+            f._ensure_datasets(need=("phsp",))   # first-use loading, once
             holder = getattr(f, "_phsp_holder", None)
             if holder is not None:
                 if self._own:                 # the sample changed underneath us

@@ -13,7 +13,7 @@ from ._version import __version__
 from .config_loader import Config
 from .numpy_kernel import NumpyKernel
 from .param import (
-    CKProduct, BoundTransform,
+    CKProduct, Boundary, BoundTransform,
     VariableRegistry, ConstraintManager,
     Transform, SympyTransform,
     transform_from_dict,
@@ -35,7 +35,7 @@ from .bw_form_factor import (
     BarrierFactor,
     barrier_names,
     build_barrier,
-    form_factor as bw_form_factor,
+    form_factor,
     register_barrier,
 )
 from . import build_defaults
@@ -46,6 +46,7 @@ __all__ = [
     "NumpyKernel",
     "CUDAKernel",
     "CKProduct",
+    "Boundary",
     "BoundTransform",
     "VariableRegistry",
     "ConstraintManager",
@@ -60,7 +61,8 @@ __all__ = [
     "load_fit",
     "FitResult",
     "backends",
-    "bw_form_factor",
+    "bw_form_factor",      # the MODULE (see the packaging gate)
+    "form_factor",         # the function, under a name that cannot shadow it
     "BarrierFactor",
     "register_barrier",
     "build_barrier",

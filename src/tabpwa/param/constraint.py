@@ -187,11 +187,13 @@ class VariableRegistry:
         raise KeyError(f"Unknown variable: {name}")
 
     def build_initial(self, seed=None):
-        if seed is not None:
-            np.random.seed(seed)
+        # A LOCAL stream: seeding the global numpy RNG here would advance the
+        # caller's stream.  RandomState(seed) reproduces the legacy sequence
+        # exactly, and seed=None keeps drawing from the global stream.
+        rng = np.random if seed is None else np.random.RandomState(seed)
         x = np.empty(self.n_flat)
         for i in range(self.n_flat):
-            x[i] = np.random.uniform(-np.pi, np.pi)
+            x[i] = rng.uniform(-np.pi, np.pi)
         return x
 
     def build_initial_deterministic(self):

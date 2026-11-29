@@ -207,3 +207,106 @@ def test_the_gradient_matches_finite_differences_at_purity_below_one(
         xm[i] -= h
         fd = (f.get_nll(xp)[0] - f.get_nll(xm)[0]) / (2 * h)
         assert grad[i] == pytest.approx(fd, rel=1e-5, abs=2e-6), i
+
+
+# ── the setters' own input contract ─────────────────────────────
+
+def test_a_scalar_weight_is_expanded_per_event(monkeypatch):
+    """``_sumw`` must count every event, like the kernel's broadcast."""
+    def make(weight):
+        f = _impure(monkeypatch)
+        d = _events(8, 2.1, 0.5, 1.0)
+        d["weight"] = weight
+        f.set_data(d)
+        f.set_phsp(_events(8, 1.9, 0.5, 1.0))
+        return f
+
+    array, scalar = make(np.full(8, 0.125)), make(0.125)
+    x = array.initial_values(seed=1)
+    assert scalar.get_nll(x)[0] == pytest.approx(array.get_nll(x)[0],
+                                                 rel=1e-15)
+    assert scalar._sumw == pytest.approx(1.0)
+    assert np.all(scalar._data_np["weight"] == 0.125)
+
+
+@pytest.mark.parametrize("key", ["weight", "bkg"])
+def test_a_short_data_column_is_refused_by_name(monkeypatch, key):
+    f = _impure(monkeypatch)
+    d = _events(8, 2.1, 0.5, 1.0)
+    d[key] = np.ones(3)
+    with pytest.raises(ValueError, match=key):
+        f.set_data(d)
+
+
+@pytest.mark.parametrize("key", ["weight", "bkg"])
+def test_a_short_phsp_column_is_refused_by_name(monkeypatch, key):
+    f = _impure(monkeypatch)
+    d = _events(8, 1.9, 0.5, 1.0)
+    d[key] = np.ones(3)
+    with pytest.raises(ValueError, match=key):
+        f.set_phsp(d)
+
+
+def test_a_scalar_phsp_weight_is_normalised(monkeypatch):
+    """A scalar used to become ``w/w_sum == 1.0`` for every event."""
+    f = _impure(monkeypatch)
+    d = _events(8, 1.9, 0.5, 1.0)
+    d["weight"] = 1.0
+    f.set_phsp(d)
+    assert np.allclose(f._phsp_np["weight"], 1.0 / 8)
+    assert f._phsp_np["bkg"].shape == (8,)     # scalar -> per-event, too
+    assert f._N_b == pytest.approx(0.1)
+
+
+def test_set_data_frees_the_previous_handle(monkeypatch):
+    """A re-set must not leak the old device buffer (set_phsp already frees)."""
+    f = _impure(monkeypatch)
+
+    class Handle:
+        def __init__(self, data):
+            self.data, self.freed = data, False
+
+        def free(self):
+            self.freed = True
+
+    f.backend.load_data = lambda d: Handle(d)
+    f.set_data(_events(8, 2.1, 0.5, 1.0))
+    first = f._data_holder
+    f.set_data(_events(8, 2.2, 0.5, 1.0))
+    assert first.freed and not f._data_holder.freed
+
+
+def test_purity_one_is_exactly_the_signal_only_objective(monkeypatch):
+    f = _impure(monkeypatch, p=1.0)
+    f.set_data(_events(8, 2.1, 0.5, 1.0, bkg=0.25))
+    f.set_phsp(_events(8, 1.9, 0.5, 1.0, bkg=0.1))
+    x = f.initial_values(seed=1)
+    params, _ = f.build_params(x)
+    P = f.backend.compute(params, f._data_holder, norm=None)[2]
+    norm = float(f._compute_norm_batched(params)[0])
+    expected = -np.sum(f._data_np["weight"] * np.log(P / norm))
+    assert f.get_nll(x)[0] == pytest.approx(expected, rel=1e-14, abs=1e-14)
+
+
+def test_the_shard_backend_carries_the_scale_too(monkeypatch):
+    """The p < 1 scale is fitter-level, so a sharded pass matches serial."""
+    def make(backend):
+        f = Fitter(CFG, backend=backend)
+        monkeypatch.setattr(f, "config_purity", lambda: 0.8)
+        f._autoload = False
+        f.set_data(_events(8, 2.1, 0.5, 1.0, bkg=0.25))
+        f.set_phsp(_events(8, 1.9, 0.5, 1.0, bkg=0.1))
+        return f
+
+    serial = make("numpy_flat")
+    shard = make({"name": "shard",
+                  "backends": ["numpy_flat", "numpy_flat"],
+                  "n_workers": 2})
+    try:
+        x = serial.initial_values(seed=1)
+        qa, ga = serial.get_nll(x)
+        qb, gb = shard.get_nll(x)
+        assert qb == pytest.approx(qa, rel=1e-15)
+        assert np.allclose(ga, gb, rtol=1e-13, atol=1e-15)
+    finally:
+        shard.free()

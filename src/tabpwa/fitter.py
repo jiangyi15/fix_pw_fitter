@@ -86,6 +86,25 @@ class PhspStats:
     top_p: Optional[object] = None
 
 
+def _event_column(data, key, n, default, where):
+    """One per-event column: a scalar expands, an array must be ``(n,)``.
+
+    ``set_data``/``set_phsp`` pass ``weight``/``bkg`` straight to the kernels,
+    which read ``n`` doubles — a scalar is NOT broadcast by the CUDA upload
+    path (it would over-read a 1-element buffer) and a short array silently
+    changes ``sum(w)`` on the CPU.  One normalisation, one named error.
+    """
+    value = data.get(key, default)
+    arr = np.array(value, dtype=np.float64)          # owned copy
+    if arr.ndim == 0:
+        return np.full(n, float(arr), dtype=np.float64)
+    if arr.shape != (n,):
+        raise ValueError(
+            f"{where}: '{key}' has shape {arr.shape}, expected ({n},) — one "
+            f"value per event")
+    return arr
+
+
 class Fitter:
     """Global fitter: config → objects → compute with norm constraint."""
 
@@ -191,7 +210,7 @@ class Fitter:
         # _ensure_datasets); `autoload=False` / `load_fit(load_data=False)`
         # turns it off
         self._autoload = bool(autoload)
-        self._autoload_done = False
+        self._autoload_tried = set()     # dataset names probed (see below)
 
         self._phsp_scratch = None
         self._phsp_n = 0
@@ -640,29 +659,37 @@ class Fitter:
             data: dict with keys 'mass', 'q', 'angle', 'frac', 'time',
                   'weight', 'bkg' (optional).
         """
-        self._purity = self.config_purity()
-        p = self._purity
+        p = self.config_purity()
         if not (0.0 < p <= 1.0):
             raise ValueError(
                 f"set_data(): purity must be in (0, 1], got {p!r}; the "
                 f"background scale is (1-p)/p/N_b.")
         data = dict(data)
         n_data = data["mass"].shape[0]
-        weight = data.get("weight", np.ones(n_data))
-        self._sumw = float(np.sum(weight))
-        self._log_purity_const = -np.log(p) * self._sumw
+        weight = _event_column(data, "weight", n_data, 1.0, "set_data")
+        bkg = _event_column(data, "bkg", n_data, 1.0, "set_data")
 
         # p < 1: RAW, the factor is applied to the norm at compute time.
         # p == 1: the background term is zero, so zero the column now.
-        bkg = np.array(data.get("bkg", 1.0), dtype=np.float64)   # owned copy
-        if bkg.ndim == 0:
-            bkg = np.full(n_data, float(bkg), dtype=np.float64)
         if p == 1.0:
             bkg = np.zeros_like(bkg)
+        data["weight"] = weight
         data["bkg"] = bkg
 
+        # Transactional: release the previous handle, load the new one, and
+        # only then publish.  A failed upload leaves NO dataset loaded (never
+        # a stale `_np` with no handle), so the first-use loader can retry;
+        # a successful replacement does not leak the old device buffer.
+        self._release_handle(self._data_holder)
+        self._data_holder = None
+        self._data_np = None
+        holder = self.backend.load_data(data)        # may raise
+
         self._data_np = data
-        self._data_holder = self.backend.load_data(data)
+        self._data_holder = holder
+        self._purity = p
+        self._sumw = float(np.sum(weight))
+        self._log_purity_const = -np.log(p) * self._sumw
 
     def generate_toy(self, x0, n_events, *, seed=None, top_p=None, maxp=None,
                      fbg=None, stats=False, **kw):
@@ -702,8 +729,9 @@ class Fitter:
         :meth:`generate_toy_bg` as ``bg``, so a toy and its norm sample can be
         given the same function.  A strict signal-only column is
         ``fbg=lambda x: np.zeros(x["mass"].shape[0])``; the default is the flat
-        shape a data file uses, which multiplies by ``(1-p)/p`` in ``set_data``
-        and therefore contributes nothing at purity 1.
+        shape a data file uses; the background amount is ``(1-p)/(p·N_b)``,
+        applied to the normalisation at evaluation, so it contributes nothing
+        at purity 1.
 
         Extra keyword arguments go to the generator that runs: ``batch_size``,
         ``maxp_scale``/``p_max_margin``, ``max_loops``, ``stall_loops``,
@@ -857,37 +885,38 @@ class Fitter:
         # Normalize phsp weights to sum to 1.0 (matches reference TFPWA convention)
         phsp = dict(phsp)
         n = phsp["mass"].shape[0]
-        w = phsp.get("weight", np.ones(n))
+        w = _event_column(phsp, "weight", n, 1.0, "set_phsp")
         w_sum = np.sum(w)
         if w_sum > 0:
-            phsp["weight"] = w / w_sum
+            w = w / w_sum
+        phsp["weight"] = w
+        b = _event_column(phsp, "bkg", n, 1.0, "set_phsp")
+        phsp["bkg"] = b
 
         # Compute N_b = weighted average of bkg over phsp
-        # (weights sum to 1, so sum(weight*bkg) is the weighted mean)
-        b = phsp.get("bkg", np.ones(phsp["mass"].shape[0]))
-        if np.isscalar(b):
-            b = np.full(phsp["mass"].shape[0], b, dtype=np.float64)
+        # (weights sum to 1, so sum(weight*bkg) is the weighted mean).
         # CURRENT derivation (design debt): N_b belongs to the background
         # model and should be an explicit input, not a property of whichever
         # sample is loaded — see docs/likelihood_layer.md §7.4.  It no longer
         # couples the SETTERS: set_data keeps the column raw and the scale is
         # resolved at compute time (`_compute_bkg_scale`).
-        self._N_b = float(np.sum(phsp["weight"] * b)) if w_sum > 0 else 0.0
+        N_b = float(np.sum(w * b)) if w_sum > 0 else 0.0
+
+        # Transactional, same shape as set_data: release, clear, load, commit.
+        self._release_handle(self._phsp_holder)
+        self._phsp_holder = None
+        self._phsp_scratch = None
+        self._phsp_np = None
+        self._phsp_n = 0
+        self._N_b = None
+        import gc; gc.collect()
+        holder = self.backend.load_data(phsp)        # may raise
 
         self._phsp_np = phsp
-        n = phsp["mass"].shape[0]
         self._phsp_n = n
-
-        # Free old GPU data before loading new
-        if self._phsp_holder is not None:
-            if hasattr(self._phsp_holder, 'free'):
-                self._phsp_holder.free()
-            self._phsp_holder = None
-            self._phsp_scratch = None
-            import gc; gc.collect()
-        # Backend handles batching internally; just load the data
-        self._phsp_holder = self.backend.load_data(phsp)
-        self._phsp_scratch = self._phsp_holder
+        self._N_b = N_b
+        self._phsp_holder = holder
+        self._phsp_scratch = holder
 
     # -- parameter surface (model-provided, type-agnostic) --------------
     def param_names(self):
@@ -1056,40 +1085,69 @@ class Fitter:
         merged.update(d)
         self.cm.set_defaults(merged)
 
-    def _ensure_datasets(self):
-        """Load the config's ``data``/``phsp`` on FIRST use, at most once.
+    @staticmethod
+    def _release_handle(handle):
+        """Free a backend handle if it owns one (``None`` is legal)."""
+        if handle is not None and hasattr(handle, "free"):
+            handle.free()
+
+    def _ensure_datasets(self, need=("data", "phsp")):
+        """Load the config's datasets on FIRST use, one probe per dataset.
 
         A fresh ``Fitter`` needs no manual ``set_data``/``set_phsp`` when the
         config declares the datasets (``data_arr``/``phsp_arr`` or the
-        momenta prefixes): the first ``get_nll``/``plot`` loads them through
+        momenta prefixes): the first consumer loads them through
         :meth:`load_dataset` and the ordinary setters.  A dataset the caller
         already provided is never replaced (the ``_np`` copies are the
-        "already set" marker, and ``free()`` keeps them), and a config with no
-        data keys is a no-op — the existing "Data not set" error stands.
+        "already set" marker, and ``free()`` keeps them), a config with no
+        data keys is a no-op, and ``need=`` lets a phase-space-only consumer
+        (``sum_stream``, amplitude fractions) avoid touching the data file.
+
+        A name is remembered only after a probe that SUCCEEDED (found nothing,
+        or loaded); a failure — including a failed backend upload — leaves it
+        unremembered, so the next call retries.  ``free()`` does not clear the
+        memory, so it does not reload.
 
         ``Fitter(..., autoload=False)`` / ``load_fit(..., load_data=False)``
         disable it, so a caller who asked for a lazy/manual session still gets
         one.
         """
-        if not self._autoload or self._autoload_done:
+        if not self._autoload:
             return
-        if self._data_np is None:
+        if ("data" in need and self._data_np is None
+                and "data" not in self._autoload_tried):
             data = self.load_dataset("data")
-            if data is not None:
+            if data is None:
+                self._autoload_tried.add("data")
+            else:
                 self.set_data(data)
-        if self._phsp_np is None:
+                self._autoload_tried.add("data")
+        if ("phsp" in need and self._phsp_np is None
+                and "phsp" not in self._autoload_tried):
             phsp = self.load_dataset("phsp")
-            if phsp is not None:
+            if phsp is None:
+                self._autoload_tried.add("phsp")
+            else:
                 self.set_phsp(phsp)
-        self._autoload_done = True
+                self._autoload_tried.add("phsp")
 
     def _check_data_loaded(self):
-        """Raise if data or phsp not set."""
+        """Raise if data or phsp not set (naming the remedy after ``free()``)."""
         self._ensure_datasets()
         if self._data_holder is None:
+            if self._data_np is not None:      # free() keeps the host copy
+                raise RuntimeError(
+                    "Data not set (released by free()).  The arrays are still "
+                    "in `_data_np` — call set_data(f._data_np) or set_data() "
+                    "again.")
             raise RuntimeError("Data not set. Call set_data() first.")
         # the HANDLE the norm will use, not a count that can outlive it
         if self._phsp_scratch is None:
+            if self._phsp_np is not None:
+                raise RuntimeError(
+                    "Phase space not set (released by free()).  The arrays are "
+                    "still in `_phsp_np` — call set_phsp(f._phsp_np) or "
+                    "set_phsp() again.")
             raise RuntimeError("Phase space not set. Call set_phsp() first.")
         if self._phsp_n <= 0:
             raise RuntimeError(
@@ -2708,13 +2766,24 @@ class Fitter:
         else:
             params = None
 
+        if data is None:
+            self._ensure_datasets(need=("phsp",))    # first-use loading, once
         if data is None and batch is None:
+            if self._phsp_holder is None:
+                raise RuntimeError(
+                    "sum_stream: the phase space is not loaded — call "
+                    "set_phsp() (or set_data/set_phsp, or use a config whose "
+                    "data: section declares them)")
             chunks = [self._phsp_holder]
             own_handle = False
         else:
             if batch is not None and int(batch) <= 0:
                 raise ValueError(f"sum_stream: batch must be > 0, got {batch}")
             arrays = self._phsp_np if data is None else data
+            if arrays is None:
+                raise RuntimeError(
+                    "sum_stream: the phase space is not loaded — call "
+                    "set_phsp() (or set_data/set_phsp)")
             if not isinstance(arrays, dict):
                 raise TypeError(
                     "sum_stream: pass the numpy arrays (a handle cannot be "

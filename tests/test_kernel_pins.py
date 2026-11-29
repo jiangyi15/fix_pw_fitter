@@ -118,8 +118,9 @@ DIGESTS = {
 
 
 def _sources():
-    # `cuda/*.cu` (not `kernels_*.cu`): a source named differently must not be
-    # silently unpinned.  `cpu/archive/*.c` is deliberately excluded — it is
+    # The pin glob is deliberately BROADER than the builder's `kernels_*.cu`
+    # selection: a source named differently is still pinned (the builder's own
+    # list is what runs).  `cpu/archive/*.c` is deliberately excluded — it is
     # neither built nor registered.
     return sorted(ROOT.glob("cuda/*.cu")) + sorted(ROOT.glob("cpu/*.c"))
 

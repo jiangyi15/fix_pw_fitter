@@ -84,8 +84,9 @@ def test_free_does_not_reload():
     f.get_nll(x)
     f.free()
     f.set_data(_events(8, 2.1, 0.5, 1.0))   # explicit; the phsp stays missing
-    with pytest.raises(RuntimeError, match="Phase space not set"):
+    with pytest.raises(RuntimeError, match="released by free") as ei:
         f.get_nll(x)
+    assert "_phsp_np" in str(ei.value)      # names the array to re-set
     assert calls == ["data", "phsp"]        # free() is not a reload trigger
 
 
@@ -173,3 +174,80 @@ def test_plot_validates_its_arguments_before_loading():
     with pytest.raises(ValueError, match="Provide result"):
         f.plot()
     assert calls == []
+
+
+def test_a_failed_upload_is_retried():
+    """The retry contract covers ``backend.load_data``, not just the file read."""
+    f = Fitter(CFG, backend="numpy_flat")
+    calls = _counter(f)
+    orig = f.backend.load_data
+    state = {"failed": False}
+
+    def load(d):
+        if d["mass"][0, 0] == 1.9 and not state["failed"]:
+            state["failed"] = True
+            raise MemoryError("simulated upload failure")
+        return orig(d)
+
+    f.backend.load_data = load
+    x = f.initial_values(seed=1)
+    with pytest.raises(MemoryError, match="simulated"):
+        f.get_nll(x)
+    # the data did load; the phase space is EMPTY (not a stale np with no handle)
+    assert f._data_holder is not None and f._data_np is not None
+    assert f._phsp_holder is None and f._phsp_np is None
+
+    f.get_nll(x)                            # retried
+    assert f._phsp_holder is not None and f._phsp_np is not None
+    assert calls == ["data", "phsp", "phsp"]   # only the failed one is re-read
+
+
+def test_sum_stream_loads_the_phase_space():
+    """A phase-space-only consumer fetches just phsp (not the data file)."""
+    f = Fitter(CFG, backend="numpy_flat")
+    calls = _counter(f)
+    total = f.sum_stream(lambda h: float(np.sum(h["data"]["mass"])))
+    assert total == pytest.approx(8 * 1.9)
+    assert calls == ["phsp"]
+    assert f._phsp_holder is not None
+
+
+def test_sum_stream_names_a_missing_phase_space():
+    f = Fitter(CFG, backend="numpy_flat")
+    _counter(f, data=False, phsp=False)
+    with pytest.raises(RuntimeError, match="phase space is not loaded"):
+        f.sum_stream(lambda h: 1.0)
+
+
+def test_amplitude_fractions_load_the_phase_space():
+    from tabpwa.amp_frac import AmplitudeFractions
+
+    class Result:
+        pass
+
+    f = Fitter(CFG, backend="numpy_flat")
+    calls = _counter(f)
+    r = Result()
+    r.x = f.initial_values(seed=1)
+    af = AmplitudeFractions(f, r)
+    try:
+        af._get_handle()
+        assert calls == ["phsp"]
+        assert f._phsp_holder is not None
+    finally:
+        af.close()
+
+
+def test_group_plotter_loads_the_datasets():
+    from tabpwa.plot_pw_groups import PWGroupPlotter
+
+    class Result:
+        pass
+
+    f = Fitter(CFG, backend="numpy_flat")
+    calls = _counter(f)
+    r = Result()
+    r.x = f.initial_values(seed=1)
+    p = PWGroupPlotter(f, r, {})
+    p.compute()
+    assert calls == ["data", "phsp"]
