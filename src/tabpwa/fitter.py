@@ -104,7 +104,7 @@ class Fitter:
 
                      where ``"base"`` is itself a recursive backend spec.
             cm: optional shared
-                     :class:`~tabpwa.param_constraint.ConstraintManager`
+                     :class:`~tabpwa.param.ConstraintManager`
                      (used by :class:`~tabpwa.joint_fit.JointFitter`).
                      When given, this model's parameter names are
                      registered into the shared registry and the fitter
@@ -113,7 +113,7 @@ class Fitter:
         """
         from tabpwa.config_loader import RawConfig
         from tabpwa.amp_model import build_amplitude_model
-        from tabpwa.param_constraint import ConstraintManager
+        from tabpwa.param import ConstraintManager
         from tabpwa.backends import (create_backend, resolve_backend_spec,
                                      backends_for_model)
 
@@ -276,7 +276,7 @@ class Fitter:
         """Add an NLL prior (penalty) to the fit.
 
         Args:
-            prior: A :class:`~tabpwa.param_constraint.Prior` instance.
+            prior: A :class:`~tabpwa.param.Prior` instance.
                    Its ``fun(resolved)`` and ``gradients(resolved)``
                    are called during each ``get_nll()`` evaluation.
         """
@@ -324,7 +324,7 @@ class Fitter:
     # ------------------------------------------------------------------
     @property
     def pc(self):
-        """The :class:`~tabpwa.param_constraint.CKProduct` for CK combinatorics."""
+        """The :class:`~tabpwa.param.CKProduct` for CK combinatorics."""
         return self._kernel_builder.pc
 
     @property
@@ -2448,7 +2448,7 @@ class Fitter:
         (without ``r``/``i`` suffix) to full slot names for backward compat.
         """
         import json
-        from tabpwa.param_constraint import prior_from_dict, transform_from_dict
+        from tabpwa.param import prior_from_dict, transform_from_dict
         with open(filepath) as f:
             data = json.load(f)
 

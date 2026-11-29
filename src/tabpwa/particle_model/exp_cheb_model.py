@@ -57,7 +57,7 @@ denominator weight (1) is a transform OUTPUT, never fitted.
 import numpy as np
 from scipy.special import iv
 
-from tabpwa.param_constraint import Transform, complex_tail
+from tabpwa.param import Transform, complex_tail
 
 from .base import BasisModel, complex_slot_names, register_model
 

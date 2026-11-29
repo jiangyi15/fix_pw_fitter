@@ -64,7 +64,7 @@ import numpy as np
 
 from .base import BaseModel, register_model
 from .gs_rho_model import GSModelBase, _gamma_run, _two_body_cm_mom, _fs_fun
-from tabpwa.param_constraint import Transform
+from tabpwa.param import Transform
 
 
 class RhoOmegaGSWeightsTransform(Transform):

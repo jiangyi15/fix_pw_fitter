@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import sympy as sp
 
-from tabpwa.param_constraint import SympyTransform
+from tabpwa.param import SympyTransform
 
 
 class SinSquareSym(SympyTransform):

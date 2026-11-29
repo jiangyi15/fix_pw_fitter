@@ -12,14 +12,15 @@ from ._version import __version__
 
 from .config_loader import Config
 from .numpy_kernel import NumpyKernel
-from .param_constraint import (
+from .param import (
     CKProduct, BoundTransform,
     VariableRegistry, ConstraintManager,
-    Transform, BWParamsTransform, SympyTransform,
+    Transform, SympyTransform,
     transform_from_dict,
     Prior, GaussianPrior,
     prior_from_dict,
 )
+from .param_plugins import BWParamsTransform
 
 try:                       # public alias for the CUDA v3 kernel
     from .cuda._v3 import CUDAKernelV3 as CUDAKernel

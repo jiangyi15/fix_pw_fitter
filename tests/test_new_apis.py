@@ -14,7 +14,7 @@ import numpy as np
 import json, io, tempfile
 import pytest
 
-from tabpwa.param_constraint import (
+from tabpwa.param import (
     LinearTransform, ScaleTransform, ConstraintManager,
 )
 from tabpwa.utils import fmt_meas

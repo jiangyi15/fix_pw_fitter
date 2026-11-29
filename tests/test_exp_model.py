@@ -265,7 +265,7 @@ class TestFullPipeline:
         Uses a Config (without fitter) to test the constraint pipeline.
         """
         from tabpwa.config_loader import Config
-        from tabpwa.param_constraint import ConstraintManager
+        from tabpwa.param import ConstraintManager
 
         cfg = Config("tests/config_angle.yml")
         kc = cfg.build_all_index()

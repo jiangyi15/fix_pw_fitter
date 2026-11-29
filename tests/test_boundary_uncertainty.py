@@ -4,8 +4,7 @@ import warnings
 import numpy as np
 import pytest
 
-from tabpwa.boundary import BoundTransform, START_GRAD
-from tabpwa.param_constraint import ConstraintManager
+from tabpwa.param import BoundTransform, ConstraintManager, START_GRAD
 
 
 def _cm(lo, hi, name="a"):
@@ -274,7 +273,7 @@ def test_the_half_line_bound_is_unit_scaled_and_closed_at_the_wall():
     which is why there is none).  The open side is ``+inf`` so the callers that
     clip inside a range need no special case.
     """
-    from tabpwa.boundary import BoundTransform
+    from tabpwa.param import BoundTransform
 
     bt = BoundTransform(0.0, None)          # kind='lower'
     assert bt.a == 0.0 and bt.b == float("inf")

@@ -59,7 +59,7 @@ def test_same_topo_accepts_same_decay_and_reports():
 
 
 def test_load_fit_forwards_cm():
-    from tabpwa.param_constraint import ConstraintManager
+    from tabpwa.param import ConstraintManager
 
     shared = ConstraintManager([])
     plain = load_fit(CFG, backend="numpy_pwa", load_data=False, cm=shared)

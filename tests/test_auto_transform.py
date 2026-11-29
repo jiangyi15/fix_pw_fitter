@@ -9,7 +9,7 @@ finite differences, and ``inverse`` stays optional.  An analytic
 import numpy as np
 import pytest
 
-from tabpwa.param_constraint import Transform
+from tabpwa.param import Transform
 
 
 class SinSquare(Transform):

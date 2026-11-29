@@ -33,7 +33,7 @@ the lineshape calculators otherwise fold into their histogram weight.
 import json
 import numpy as np
 from .base import BaseModel, register_model
-from tabpwa.param_constraint import Transform, complex_tail, phase_name
+from tabpwa.param import Transform, complex_tail, phase_name
 
 
 # ── reduced gamma computation ────────────────────────────────────

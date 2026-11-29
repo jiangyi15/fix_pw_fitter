@@ -33,7 +33,7 @@ At m = m_0: ReSigma = 0  -->  bw_dom = -i*m0*Gamma(m0)  -->  peak at m_0.
 import json
 import numpy as np
 from .base import BaseModel, register_model
-from tabpwa.param_constraint import Transform, complex_tail, phase_name
+from tabpwa.param import Transform, complex_tail, phase_name
 
 
 # -- gamma table from M_ab matrix -----------------------------------

@@ -102,6 +102,79 @@ def test_no_extra_repeats_a_base_dependency():
         assert not (deps & base), (name, sorted(deps & base))
 
 
+def test_the_transform_layer_is_a_leaf():
+    """``tabpwa.param`` must not import another ``tabpwa`` module.
+
+    It is the part that can be extracted as a standalone distribution, so the
+    dependency direction is one-way: the tree imports it.  A relative import
+    that leaves the package (``from ..x``) would couple it to a sibling, and an
+    absolute ``tabpwa.*`` import would couple it to the tree.
+    """
+    offenders = []
+    for p in sorted((SRC / "param").rglob("*.py")):
+        for n in ast.walk(ast.parse(p.read_text())):
+            if isinstance(n, ast.Import):
+                bad = [a.name for a in n.names
+                       if a.name == "tabpwa" or a.name.startswith("tabpwa.")]
+            elif isinstance(n, ast.ImportFrom):
+                if n.level == 0 and n.module:
+                    bad = [n.module] if (n.module == "tabpwa"
+                                         or n.module.startswith("tabpwa.")) else []
+                elif n.level > 1:
+                    bad = [f"{'.' * n.level}{n.module or ''}"]
+                else:
+                    bad = []
+            else:
+                continue
+            offenders += [f"{p.name}:{n.lineno}: {b}" for b in bad]
+    assert not offenders, (
+        "tabpwa.param is a leaf and must import no other tabpwa module:\n"
+        + "\n".join(offenders))
+
+
+def test_the_transform_layer_imports_without_the_host_package():
+    """Extraction proof at IMPORT time: a blocker on ``tabpwa.*`` is never hit.
+
+    The AST gate above catches a literal import that never runs; this catches
+    what actually executes (a dynamic import would fail here).  ``src/tabpwa``
+    is on ``sys.path`` in the child, so the subpackage is imported as a
+    top-level package named ``param``.
+    """
+    code = (
+        "import sys\n"
+        "import os\n"
+        "sys.path.insert(0, os.getcwd())   # survive -P / PYTHONSAFEPATH\n"
+        "class _Block:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'tabpwa' or name.startswith('tabpwa.'):\n"
+        "            raise ImportError('blocked: ' + name)\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _Block())\n"
+        "import param\n"
+        "from param import ConstraintManager, BoundTransform, Transform\n"
+        "assert 'tabpwa' not in sys.modules, sorted(sys.modules)\n"
+        "print(param.__file__)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], cwd=SRC, env=_env(),
+                         capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr[-800:]
+    assert Path(out.stdout.strip()).resolve() == (SRC / "param" / "__init__.py").resolve(), \
+        out.stdout
+
+
+def test_the_transform_layer_is_exported_through_the_package():
+    """The public route is unchanged; the deep path is the package."""
+    import tabpwa.param as P
+    for name in ("Transform", "ConstraintManager", "CKProduct",
+                 "BoundTransform", "transform_from_dict"):
+        assert getattr(tabpwa, name) is getattr(P, name), name
+    assert all(hasattr(tabpwa, n) for n in tabpwa.__all__), (
+        [n for n in tabpwa.__all__ if not hasattr(tabpwa, n)])
+    # The plugin lives outside the leaf, so this pins BOTH the export and the
+    # `tabpwa/__init__.py` import that registers it.
+    assert tabpwa.BWParamsTransform is tabpwa.param_plugins.BWParamsTransform
+
+
 def test_the_package_ships_kernel_sources_not_binaries():
     """A built kernel cannot travel: the tag is ``py3-none-any``.
 

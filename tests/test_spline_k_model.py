@@ -494,7 +494,7 @@ class TestFullPipeline:
     def test_transform_backward_in_pipeline(self):
         """KToSplineWeightsTransform backward via cm.chain_gradient."""
         from tabpwa.config_loader import Config
-        from tabpwa.param_constraint import ConstraintManager
+        from tabpwa.param import ConstraintManager
 
         cfg = Config("tests/config_angle.yml")
         kc = cfg.build_all_index()

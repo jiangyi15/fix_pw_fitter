@@ -3,7 +3,7 @@
 The point of a simultaneous fit is a *single* parameter space: two configs
 that both speak about ``rho770_mass`` must optimize one variable, not two.
 Instead of merging constraint managers after the fact, the shared
-:class:`~tabpwa.param_constraint.ConstraintManager` is defined here, once,
+:class:`~tabpwa.param.ConstraintManager` is defined here, once,
 and injected into every sub-:class:`~tabpwa.fitter.Fitter`; each model
 registers its names into it, so a name present in two configs lands in the
 same slot of the flat ``x`` by construction.  No slicing, no aliasing
@@ -92,9 +92,9 @@ class JointFitter:
             load_data: call each fitter's ``load_all_data()`` (the
                 config's ``data:`` section) while adding it.
             cm: optional pre-made shared
-                :class:`~tabpwa.param_constraint.ConstraintManager`.
+                :class:`~tabpwa.param.ConstraintManager`.
         """
-        from tabpwa.param_constraint import ConstraintManager
+        from tabpwa.param import ConstraintManager
         self.cm = cm if cm is not None else ConstraintManager([])
         self.fitters = []
         self._last_xk = None

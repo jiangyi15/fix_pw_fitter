@@ -289,7 +289,7 @@ def test_cm_mass_width_transform_dedupe_and_replace():
     for the same name replace with a warning (shared-cm auto-deal)."""
     import warnings
 
-    from tabpwa.param_constraint import ConstraintManager, LinearTransform
+    from tabpwa.param import ConstraintManager, LinearTransform
 
     cm = ConstraintManager([])
     with warnings.catch_warnings():

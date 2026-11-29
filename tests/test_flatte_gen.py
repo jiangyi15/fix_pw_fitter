@@ -195,7 +195,7 @@ def test_registration_defaults_and_names():
 
 def test_transform_roundtrip_keeps_options():
     """BWParamsTransform serialises model.kwargs — l_list/flags must survive."""
-    from tabpwa.param_constraint import BWParamsTransform
+    from tabpwa.param_plugins import BWParamsTransform
 
     m = _model({"l_list": [0, 2], "no_q0": True, "cut_phsp": True})
     d = BWParamsTransform(m).to_dict()

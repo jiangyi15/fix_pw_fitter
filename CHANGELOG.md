@@ -189,6 +189,17 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- The parameter-transform layer moved to the `tabpwa.param` subpackage
+  (`constraint.py`, `boundary.py`, `naming.py`).  It is a LEAF: it imports no
+  other `tabpwa` module, so it can be extracted as a standalone distribution.
+  `BWParamsTransform` — the one transform that reads the particle registry —
+  lives in `tabpwa.param_plugins`, and the particle-model transforms stay
+  beside their models.  **Breaking for deep imports**: the old import paths
+  `tabpwa.param_constraint` and `tabpwa.boundary` are GONE; use `tabpwa.param`
+  (the names re-exported by `tabpwa` itself are unchanged).  A `complex_tail`
+  that does not expand to exactly two non-empty strings now raises at the
+  scope/setter instead of failing deep inside the build (a two-character string
+  such as `"rr"` still expands to `("r", "r")`).
 - `drop_unit_factors` keeps exactly ONE factor when every factor is the
   identity, so an all-constant chain (all `skip`/`delta`) has `n_res == 1`
   with the constant row instead of the declared factor count.  An empty axis is

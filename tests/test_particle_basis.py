@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from tabpwa.build_defaults import scope
-from tabpwa.param_constraint import CKProduct, complex_tail
+from tabpwa.param import CKProduct, complex_tail
 from tabpwa.particle_model import ALL_MODELS, build_particle
 from tabpwa.particle_model.base import (
     BaseModel, BasisModel, DefaultBasisModel)
@@ -676,7 +676,7 @@ def test_plain_basis_transform_backward_is_analytic_and_exact():
     iteration — which is also why an exact VJP can be checked here against
     central differences at 1e-9 rather than at FD accuracy.
     """
-    from tabpwa.param_constraint import Transform
+    from tabpwa.param import Transform
 
     d = {"ro_mass": 0.775, "ro_width": 0.149,
          "ro_mass2": 0.78266, "ro_width2": 0.00868}

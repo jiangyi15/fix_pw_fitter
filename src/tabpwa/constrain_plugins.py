@@ -248,7 +248,7 @@ def _handle_mass_width_bw(fitter, spec):
     """Add BW mass/width constraints for specific resonances.
 
     For each listed resonance, adds a
-    :class:`~tabpwa.param_constraint.BWParamsTransform` and Gaussian
+    :class:`~tabpwa.param_plugins.BWParamsTransform` and Gaussian
     priors on ``mass_bw``/``width_bw``.
 
     YAML::
@@ -262,7 +262,8 @@ def _handle_mass_width_bw(fitter, spec):
     nominal value and Gaussian prior width.  Either may be omitted
     (falls back to the model config, but then no prior is added).
     """
-    from tabpwa.param_constraint import BWParamsTransform, GaussianPrior
+    from tabpwa.param import GaussianPrior
+    from tabpwa.param_plugins import BWParamsTransform
 
     for name, cfg in spec.items():
         try:
@@ -287,7 +288,7 @@ def _handle_transforms(fitter, spec):
     Handlers receive ``resolve=fitter.get_particle_model`` for model
     lookups.
     """
-    from tabpwa.param_constraint import transform_from_dict
+    from tabpwa.param import transform_from_dict
     for item in spec:
         tr = transform_from_dict(item, resolve=fitter.get_particle_model)
         fitter.cm.add_transform(tr)
@@ -461,6 +462,6 @@ def _handle_blind(fitter, spec):
 @register_constrain("priors", order=50)
 def _handle_priors(fitter, spec):
     """``priors: [{type: ..., ...}, ...]``."""
-    from tabpwa.param_constraint import prior_from_dict
+    from tabpwa.param import prior_from_dict
     for item in spec:
         fitter.add_prior(prior_from_dict(item))

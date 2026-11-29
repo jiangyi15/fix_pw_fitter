@@ -28,7 +28,7 @@ import pytest
 
 from tabpwa import Fitter
 from tabpwa.backends import create_backend
-from tabpwa.param_constraint import FixedValueTransform, Transform
+from tabpwa.param import FixedValueTransform, Transform
 
 CFG = "benchmarks/ctpwa_kketa/config_gen.yml"
 CFG_KM = "tests/config_pwa_gen_km.yml"

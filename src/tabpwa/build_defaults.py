@@ -18,9 +18,14 @@ config files stay purely physics.  Built-in defaults:
 * ``d`` — Blatt-Weisskopf radius used when a particle/decay omits it.
 * ``barrier`` — default barrier type used when a decay omits it.
 * ``complex_tail`` — ``(magnitude_suffix, phase_suffix)`` naming the two
-  real slots of a complex ck parameter (default ``("r", "i")``).
+  real slots of a complex ck parameter (default ``("r", "i")``).  The
+  AUTHORITATIVE value is the one in :mod:`tabpwa.param.naming` (the transform
+  layer is a leaf and cannot import this module); :func:`scope` writes it
+  there, and :func:`get` / :func:`current` read it back, so the two views
+  cannot disagree.
 
-``contextvars``-backed, so scopes are isolated per thread/task.  Leaf module.
+``contextvars``-backed, so scopes are isolated per thread/task.  It imports no
+third party and no other ``tabpwa`` module at import time.
 """
 import contextlib
 import contextvars
@@ -31,6 +36,8 @@ DEFAULTS = {
     "n_interp": 2000,
     "d": 3.0,
     "barrier": "bw",
+    # Documentation only: the authoritative value lives in
+    # tabpwa.param.naming (the layer cannot import this module); `get` reads it.
     "complex_tail": ("r", "i"),
 }
 
@@ -43,7 +50,16 @@ def _overrides():
 
 
 def get(name, default=None):
-    """Active value: the in-scope override, else the global default."""
+    """Active value: the in-scope override, else the global default.
+
+    ``complex_tail`` has TWO views because the transform layer is a leaf:
+    :func:`scope` mirrors the value into :mod:`tabpwa.param.naming`, which is
+    AUTHORITATIVE — so it is read first, and a direct ``set_complex_tail()``
+    (even inside an open scope) is what this returns.
+    """
+    if name == "complex_tail":
+        from .param.naming import complex_tail
+        return complex_tail()
     overrides = _overrides()
     if name in overrides:
         return overrides[name]
@@ -52,14 +68,24 @@ def get(name, default=None):
 
 def current():
     """Copy of the active settings (global defaults + active overrides)."""
-    return {**DEFAULTS, **_overrides()}
+    return {**DEFAULTS, **_overrides(), "complex_tail": get("complex_tail")}
 
 
 @contextlib.contextmanager
 def scope(**kwargs):
     """Temporary override; restores the global values on exit."""
+    tail_token = None
+    if "complex_tail" in kwargs:
+        # The transform layer is a LEAF (it imports no tabpwa module), so it
+        # owns its own copy of this setting; push the scoped value into it.
+        # Validate/set FIRST, so a bad value leaves no state behind.
+        from .param.naming import set_complex_tail
+        tail_token = set_complex_tail(kwargs["complex_tail"])
     token = _state.set({**_overrides(), **kwargs})
     try:
         yield
     finally:
         _state.reset(token)
+        if tail_token is not None:
+            from .param.naming import reset_complex_tail
+            reset_complex_tail(tail_token)

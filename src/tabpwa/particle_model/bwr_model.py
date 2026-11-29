@@ -23,7 +23,7 @@ YAML usage::
 """
 
 import numpy as np
-from ..param_constraint import Transform
+from ..param import Transform
 from .base import BaseModel, register_model
 
 # ── Helper functions (shared with GS_rho) ──────────────────────

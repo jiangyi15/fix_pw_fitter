@@ -77,7 +77,7 @@ import numpy as np
 from .base import BasisModel, complex_slot_names, register_model
 from .bwr_model import phase_space
 from .gs_rho_model import gs_unit
-from tabpwa.param_constraint import Transform, complex_tail
+from tabpwa.param import Transform, complex_tail
 
 
 def _prod_minus_s(roots, skip=None):

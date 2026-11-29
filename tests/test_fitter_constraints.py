@@ -152,7 +152,7 @@ def test_set_same_reset():
 
 def test_set_same_chained_transitive():
     """Chained equality [["a","b"],["b","c"]] resolves all to the root."""
-    from tabpwa.param_constraint import NameResolution
+    from tabpwa.param import NameResolution
     nr = NameResolution()
     # both group orders must give the same transitive closure
     for groups in ([["a", "b"], ["b", "c"]], [["b", "c"], ["a", "b"]]):
@@ -167,7 +167,7 @@ def test_set_same_chained_transitive():
 
 def test_set_same_chained_no_cycle():
     """A degenerate self-referential group collapses to one root."""
-    from tabpwa.param_constraint import NameResolution
+    from tabpwa.param import NameResolution
     nr = NameResolution()
     nr.set_same([["a", "b"], ["b", "a"]])   # contradictory cycle
     # collapses to a single canonical root (no 2-cycle)
@@ -598,7 +598,7 @@ def test_gradients_nonzero():
 
 def test_gaussian_prior_basic():
     """GaussianPrior produces correct fun and gradients."""
-    from tabpwa.param_constraint import GaussianPrior
+    from tabpwa.param import GaussianPrior
 
     p = GaussianPrior("test_x", mu=1.0, sigma=0.5)
     resolved = {"test_x": 1.3, "other": 99.0}
@@ -611,7 +611,7 @@ def test_gaussian_prior_basic():
 
 def test_gaussian_prior_multiname():
     """GaussianPrior with multiple names."""
-    from tabpwa.param_constraint import GaussianPrior
+    from tabpwa.param import GaussianPrior
 
     p = GaussianPrior(["a", "b"], mu=[1.0, 2.0], sigma=[0.1, 0.2])
     resolved = {"a": 1.1, "b": 2.3}
@@ -625,7 +625,7 @@ def test_gaussian_prior_multiname():
 
 def test_gaussian_prior_broadcast():
     """Single mu/sigma broadcasts to all names."""
-    from tabpwa.param_constraint import GaussianPrior
+    from tabpwa.param import GaussianPrior
 
     p = GaussianPrior(["a", "b", "c"], mu=0.0, sigma=1.0)
     resolved = {"a": 0.5, "b": -0.3, "c": 1.2}
@@ -635,7 +635,7 @@ def test_gaussian_prior_broadcast():
 
 def test_prior_added_to_nll():
     """Fitter.get_nll includes prior NLL."""
-    from tabpwa.param_constraint import GaussianPrior
+    from tabpwa.param import GaussianPrior
 
     fitter = setup_fitter()
     # setup_fitter overrides cm.defaults after apply_constrains; use a
@@ -658,7 +658,7 @@ def test_prior_added_to_nll():
 
 def test_prior_gradient_numerical():
     """Prior gradient matches finite difference."""
-    from tabpwa.param_constraint import GaussianPrior
+    from tabpwa.param import GaussianPrior
 
     fitter = setup_fitter()
     mass_name = fitter.model.m0_phys_name[0]
@@ -683,7 +683,7 @@ def test_prior_gradient_numerical():
 
 def test_multiple_priors():
     """Multiple priors accumulate correctly."""
-    from tabpwa.param_constraint import GaussianPrior
+    from tabpwa.param import GaussianPrior
 
     fitter = setup_fitter()
 
@@ -703,7 +703,7 @@ def test_multiple_priors():
 
 def test_gaussian_prior_to_dict():
     """GaussianPrior.to_dict/from_dict round-trip."""
-    from tabpwa.param_constraint import GaussianPrior, prior_from_dict
+    from tabpwa.param import GaussianPrior, prior_from_dict
 
     p = GaussianPrior(["a", "b"], mu=[1.0, 2.0], sigma=[0.1, 0.2])
     d = p.to_dict()
@@ -722,7 +722,7 @@ def test_gaussian_prior_to_dict():
 def test_prior_round_trip_via_json():
     """GaussianPrior survives JSON serialisation."""
     import json
-    from tabpwa.param_constraint import GaussianPrior, prior_from_dict
+    from tabpwa.param import GaussianPrior, prior_from_dict
 
     p = GaussianPrior("test_x", mu=0.5, sigma=0.2)
     d = p.to_dict()
@@ -736,7 +736,7 @@ def test_prior_round_trip_via_json():
 def test_prior_save_load_constraints():
     """Fitter.save_constraints / load_constraints round-trips priors."""
     import json, tempfile
-    from tabpwa.param_constraint import GaussianPrior
+    from tabpwa.param import GaussianPrior
 
     fitter = setup_fitter()
     mass_name = fitter.model.m0_phys_name[0]
@@ -765,7 +765,7 @@ def test_prior_save_load_constraints():
 
 def test_prior_from_dict_unknown():
     """prior_from_dict raises on unknown type."""
-    from tabpwa.param_constraint import prior_from_dict
+    from tabpwa.param import prior_from_dict
     import pytest
     with pytest.raises(ValueError, match="Unknown prior type"):
         prior_from_dict({"type": "NonExistentPrior"})
@@ -819,7 +819,7 @@ def test_transform_from_dict_unknown():
 
 def test_blind_transform_roundtrip():
     """UnBlindTransform: forward shifts, inverse recovers, others pass through."""
-    from tabpwa.param_constraint import UnBlindTransform
+    from tabpwa.param import UnBlindTransform
     tr = UnBlindTransform(["a", "b"], seed=42, scale=3.0)
     d = {"a": 5.0, "b": 1.0, "c": 3.0}
     out = tr.apply_forward(dict(d))
@@ -832,7 +832,7 @@ def test_blind_transform_roundtrip():
 
 def test_blind_deterministic_and_per_name_stable():
     """Same seed+names → same offsets; offsets independent per name."""
-    from tabpwa.param_constraint import UnBlindTransform
+    from tabpwa.param import UnBlindTransform
     tr1 = UnBlindTransform(["a", "b"], seed=7, scale=1.0)
     tr2 = UnBlindTransform(["a", "b"], seed=7, scale=1.0)
     assert tr1.offsets == tr2.offsets
@@ -847,7 +847,7 @@ def test_blind_deterministic_and_per_name_stable():
 
 def test_blind_offset_scale():
     """Offset magnitude = U(-1,1) * scale; standalone, no bounds involved."""
-    from tabpwa.param_constraint import UnBlindTransform
+    from tabpwa.param import UnBlindTransform
     tr = UnBlindTransform(["a", "b"], seed=3, scale=5.0)
     assert abs(tr.offsets["a"]) <= 5.0
     assert abs(tr.offsets["b"]) <= 5.0
@@ -862,7 +862,7 @@ def test_blind_offset_scale():
 
 def test_blind_between_bounds_and_fixed():
     """Blind sits between bounds and fixed; inverse round-trips after unblind."""
-    from tabpwa.param_constraint import ConstraintManager
+    from tabpwa.param import ConstraintManager
     cm = ConstraintManager(["a"])
     cm.set_range("a", 0, 10)
     cm.set_blind(["a"], seed=7)
@@ -903,7 +903,7 @@ def test_blind_fit_result_is_shifted_not_compensated():
     after-bounds (report) values are therefore the blinded result —
     unblinding (adding the offset) recovers the true values.
     """
-    from tabpwa.param_constraint import ConstraintManager
+    from tabpwa.param import ConstraintManager
     cm = ConstraintManager(["a"])
     cm.set_range("a", 0, 10)
     cm.set_blind(["a"], seed=7)
@@ -947,7 +947,7 @@ def test_blind_report_params_and_save():
 
 def test_blind_set_blind_reset():
     """set_blind is additive; reset=True replaces."""
-    from tabpwa.param_constraint import ConstraintManager
+    from tabpwa.param import ConstraintManager
     cm = ConstraintManager(["a", "b"])
     cm.set_blind(["a"], seed=1)
     cm.set_blind(["b"], seed=1)
@@ -1008,7 +1008,7 @@ def test_blind_with_same_uses_canon_directly():
     its canonical value *directly* — so an offset applied to an alias is
     overwritten.  To blind a same-group the canonical name must be given.
     """
-    from tabpwa.param_constraint import ConstraintManager
+    from tabpwa.param import ConstraintManager
 
     # alias blinded → no effect: the group uses the canon's value directly
     cm = ConstraintManager(["a", "b"])

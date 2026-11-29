@@ -10,7 +10,7 @@ import numpy as np
 
 from tabpwa.amp_model import build_amplitude_model
 from tabpwa.build_defaults import DEFAULTS, scope
-from tabpwa.param_constraint import CKProduct, complex_tail, phase_name
+from tabpwa.param import CKProduct, complex_tail, phase_name
 
 CFG = os.path.join(os.path.dirname(__file__), "config_pwa.yml")
 
@@ -95,3 +95,41 @@ def test_forward_backward_rho_phi():
     assert all(k.endswith(("rho", "phi")) for k in grads)
     assert any(k.endswith("rho") for k in grads)
     assert any(k.endswith("phi") for k in grads)
+
+
+def test_a_bad_tail_leaves_no_state_behind():
+    """``scope`` validates before it sets, so a raise cannot leak a suffix."""
+    from tabpwa.build_defaults import get
+    for bad in [("rho",), ("rho", "phi", "x"), (1, 2)]:
+        try:
+            with scope(complex_tail=bad):
+                raise AssertionError("scope accepted a bad tail")
+        except ValueError:
+            pass
+        assert complex_tail() == ("r", "i")
+        assert get("complex_tail") == ("r", "i")
+
+
+def test_the_two_views_of_the_tail_agree():
+    """``build_defaults`` and the layer are one setting, whichever sets it."""
+    from tabpwa.build_defaults import current, get
+    from tabpwa.param import reset_complex_tail, set_complex_tail
+
+    assert get("complex_tail") == complex_tail() == ("r", "i")
+    with scope(complex_tail=("rho", "phi")):
+        assert get("complex_tail") == complex_tail() == ("rho", "phi")
+        assert current()["complex_tail"] == ("rho", "phi")
+        # The LAYER wins even while a scope is open (it is authoritative).
+        inner = set_complex_tail(("a", "b"))
+        try:
+            assert get("complex_tail") == complex_tail() == ("a", "b")
+        finally:
+            reset_complex_tail(inner)
+        assert get("complex_tail") == complex_tail() == ("rho", "phi")
+    token = set_complex_tail(("re", "im"))     # the layer's own setter
+    try:
+        assert get("complex_tail") == complex_tail() == ("re", "im")
+        assert current()["complex_tail"] == ("re", "im")
+    finally:
+        reset_complex_tail(token)
+    assert get("complex_tail") == complex_tail() == ("r", "i")

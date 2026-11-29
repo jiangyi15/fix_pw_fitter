@@ -31,7 +31,7 @@ import pytest
 
 from tabpwa import Fitter
 from tabpwa.backends import backends_for_model, create_backend
-from tabpwa.param_constraint import complex_tail
+from tabpwa.param import complex_tail
 from tabpwa.particle_model import ALL_MODELS
 
 import _flat_models as fm

@@ -59,7 +59,7 @@ YAML usage::
 
 import numpy as np
 from .base import BaseModel, register_model
-from tabpwa.param_constraint import Transform
+from tabpwa.param import Transform
 from tabpwa.particle_model.spline_k_model import (
     SplineKModel,
     spline_basis_matrix, spline_weights, spline_weight_deriv,

@@ -11,7 +11,7 @@ parameter groups exist, so there is no runtime "is scalar present?" branch.
 """
 import numpy as np
 
-from tabpwa.param_constraint import CKProduct, complex_tail
+from tabpwa.param import CKProduct, complex_tail
 
 
 class BuildKernelParams:
@@ -30,7 +30,7 @@ class BuildKernelParams:
 
     @property
     def pc(self):
-        """The :class:`~tabpwa.param_constraint.CKProduct` for CK."""
+        """The :class:`~tabpwa.param.CKProduct` for CK."""
         return self._pc
 
     # -- parameter surface (generic: whatever the model declares) --------

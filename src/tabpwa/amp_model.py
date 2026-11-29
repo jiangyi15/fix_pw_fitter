@@ -200,7 +200,7 @@ class AmplitudeModel(BaseModel):
         through ``m0``/``g0``, so it has nothing to mask — hence the error
         names the model that does own a coefficient basis.
 
-        *cm* is the :class:`~tabpwa.param_constraint.ConstraintManager` the
+        *cm* is the :class:`~tabpwa.param.ConstraintManager` the
         model is fitted with (``Fitter.cm``): the question is about the
         CONSTRAINT STATE — which names are free — not about the model alone.
 
@@ -779,7 +779,7 @@ class PWAGen(PWA):
         out = list(self.extra_transforms())
         fixed = self.constant_weight_values()
         if fixed:
-            from tabpwa.param_constraint import FixedValueTransform
+            from tabpwa.param import FixedValueTransform
             out.append(FixedValueTransform(fixed))
         return out
 

@@ -3,7 +3,7 @@
 import warnings
 
 import numpy as np
-from tabpwa.param_constraint import Transform, complex_tail
+from tabpwa.param import Transform, complex_tail
 
 ALL_MODELS = {}
 
@@ -246,7 +246,7 @@ class BasisModel:
         """Expanded real ``(magnitude, phase)`` slot names for the heads.
 
         Uses :func:`complex_slot_names` with the active
-        :func:`~tabpwa.param_constraint.complex_tail`; empty when
+        :func:`~tabpwa.param.complex_tail`; empty when
         :meth:`get_num_name` is empty.
         """
         return complex_slot_names(self.get_num_name())
@@ -388,7 +388,7 @@ class BaseModel(BasisModel):
     def make_mass_width_transform(self) -> Transform | None:
         """Create a Transform from physical parameters to real mass/width.
 
-        Returns a :class:`~tabpwa.param_constraint.Transform` that reads
+        Returns a :class:`~tabpwa.param.Transform` that reads
         physical mass and gamma values from the full parameter dict and
         replaces them with the model's real (derived) mass and width.
 
@@ -745,7 +745,7 @@ class PlainBasisWeightsTransform(Transform):
 def complex_slot_names(heads, tail=None):
     """Expand complex parameter *head* names to their real slot names.
 
-    Mirrors the ``ck`` convention (:func:`tabpwa.param_constraint.complex_tail`
+    Mirrors the ``ck`` convention (:func:`tabpwa.param.complex_tail`
     / :meth:`CKProduct._get_val`): a complex weight/parameter named by its
     head ``h`` is stored as the two real slots ``h{mag}`` / ``h{phase}``
     (default ``hr`` / ``hi``; renamable to e.g. ``hrho`` / ``hphi`` via
@@ -756,7 +756,7 @@ def complex_slot_names(heads, tail=None):
     Args:
         heads: iterable of head (base) parameter names.
         tail: optional ``(magnitude_suffix, phase_suffix)``; defaults to
-            the active :func:`~tabpwa.param_constraint.complex_tail`.
+            the active :func:`~tabpwa.param.complex_tail`.
 
     Returns:
         list of expanded slot names, in ``head`` order, two per head.

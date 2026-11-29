@@ -102,7 +102,7 @@ def _direct_P(f, resolved, data):
     are read from the config exactly as the backend reads them — they are the
     kernel's inputs, not part of the amplitude under test.
     """
-    from tabpwa.param_constraint import CKProduct, complex_tail
+    from tabpwa.param import CKProduct, complex_tail
 
     kc = f.kernel_config
     mass, mom, ang = data["mass"], data["q"], data["angle"]

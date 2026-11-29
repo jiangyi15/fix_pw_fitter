@@ -335,7 +335,7 @@ value or a step inside a range needs no special case, and the saved JSON writes
 `U(-π,π)`; `|u|/π` for a half-line), and a `default` outside its range WARNS: the
 requested value is unreachable (the default and the range disagree — a config
 error), so the start is placed just INSIDE the edge instead, at the nearest
-point where `|dy/dx| = START_GRAD = 0.1` (`boundary.py`).  That inset is what
+point where `|dy/dx| = START_GRAD = 0.1` (`param/boundary.py`).  That inset is what
 keeps a start usable: exactly on a wall `dNLL/dx = 0` with `F'' = |g_y|/k > 0`,
 so a minimizer reads "converged" at iteration 0 — a wrong answer when the
 optimum is INTERIOR.  Every shape is quadratically flat at its wall, so the
@@ -1019,7 +1019,7 @@ The walk lives in `_particle_mw_transforms()` and `AmplitudeModel.particle_trans
 
 **A transform must NOT emit one of its own input names.**  `apply_forward` writes `output_names` into the resolved dict, so an overlapping name OVERWRITES its input and the physical value is lost.  The kernel-facing `m0·g` slot is therefore named `{gamma}_t` (`bwr_model.BWRSModel.get_gamma_name` uses this convention), and `PlainBasisWeightsTransform` reads `{gamma}` while producing `{gamma}_t`.
 
-`"one"` is NOT a per-resonance transform output: it is the constant m² coefficient (+1, the row is `-m²`), independent of every parameter.  It is produced ONCE for the whole fit by a `FixedValueTransform` (`param_constraint.py`) built from `PWAGen.constant_weight_values()` — `{"one": 1.0}` when its `den_names` contains it — and appended **last** in `PWAGen.particle_transforms()`, after every per-model transform.  One producer per name matters: two transforms declaring the same output are treated as alternatives by the constraint layer, so with a second producer the surviving value would depend on registration order.  `PlainBasisWeightsTransform` therefore excludes it from `output_names`, and no consumer patches another transform's output.
+`"one"` is NOT a per-resonance transform output: it is the constant m² coefficient (+1, the row is `-m²`), independent of every parameter.  It is produced ONCE for the whole fit by a `FixedValueTransform` (`param/constraint.py`) built from `PWAGen.constant_weight_values()` — `{"one": 1.0}` when its `den_names` contains it — and appended **last** in `PWAGen.particle_transforms()`, after every per-model transform.  One producer per name matters: two transforms declaring the same output are treated as alternatives by the constraint layer, so with a second producer the surviving value would depend on registration order.  `PlainBasisWeightsTransform` therefore excludes it from `output_names`, and no consumer patches another transform's output.
 
 **`PWAGen.build_kernel_config` must NOT call `build_single_index()`.**  That method is the PLAIN-PWA index builder: it emits `g0_index` / `g0_mass_index` / `gamma_table` for a kernel whose denominator is `s0 − m² − i·mult·γ(m)`.  The basis path has no gamma table — it reads each resonance's BASIS rows — so `_pg_host_records` derives its BW list straight from the decay tree (`bw_names = [dec.core.name for dec in ch.decays[1:]]`, first occurrence, chain order) and never touches `unique_bw`.  Deriving from the tree keeps the basis path independent of the plain-PWA index structures.  The loops `unique_bw` / `unique_gamma` / `unique_fl` are then only exercised by the `pwa` path, where they belong.
 
@@ -1221,7 +1221,11 @@ default `("r", "i")`, alternatively `("rho", "phi")`; captured when the model/
 transform is built, so set it before constructing the `Fitter`).
 Build code reads it when a particle/decay omits the value (`BaseModel._barrier`,
 `build_fl_table`, `build_gamma_table`, `particle_model.build_particle`), so
-config files stay physics-only.  A config may also carry a `defaults:` mapping
+config files stay physics-only.  `complex_tail` is the exception: the
+AUTHORITATIVE copy is `tabpwa.param.naming`'s context variable (the transform
+layer cannot import `build_defaults`), `scope` mirrors it there, and
+`build_defaults.get("complex_tail")` reads it back — the two views cannot
+disagree.  A config may also carry a `defaults:` mapping
 (`defaults: {d: 1.5, n_interp: 4000}`); `BaseModel` loads it as a **temporary**
 context for its own build — it does not leak into the global context.
 
@@ -1281,6 +1285,36 @@ exact closed form and serves as the validation oracle.
 * **Validation oracle**: with the ππ p-wave `Im Π` (the GS integrand),
   the numeric `Re Π` must reproduce the closed form
   `Γ0·M_ref²/k0³·[k²·Δh + (M_ref²−u)·k0²·h′]` at grid accuracy.
+
+## Parameter transforms (`tabpwa.param`)
+
+`src/tabpwa/param/` is the parameter-transform layer, and it is a **LEAF**:
+it imports only the standard library and numpy (`sympy` only lazily, inside
+`SympyTransform`), never another `tabpwa` module.  The rest of the tree imports
+it — that direction is what lets it become a standalone distribution.
+
+* `constraint.py` — `Transform` (`forward`/`backward`/`to_dict`), the pipeline
+  stages (`NameResolution`, `FixedValueTransform`, `UnBlindTransform`,
+  `LinearTransform`, priors), `CKProduct` and `ConstraintManager`.
+* `boundary.py` — the sine bound maps (`Boundary`, `BoundTransform`,
+  `START_GRAD`), the one-sided/two-sided range shapes.
+* `naming.py` — the `(magnitude, phase)` slot-suffix policy `complex_tail()`,
+  owned here as a context variable.  `build_defaults.scope(complex_tail=…)`
+  MIRRORS its value here, because `build_defaults` may import the layer but not
+  the reverse.
+* `tabpwa/param_plugins.py` — the transforms that read the particle registry
+  (`BWParamsTransform`); the ~16 particle-model transforms stay beside their
+  models and import `tabpwa.param`.  Importing `tabpwa` registers the plugin
+  classes.  The old deep paths `tabpwa.param_constraint` / `tabpwa.boundary` are
+  gone; the names `tabpwa` re-exports are unchanged.
+
+`tests/test_packaging.py` gates the boundary (no `tabpwa`/escaping-relative
+import inside the subpackage) and the re-exports.  The transform/prior
+decorators are exported as `register_transform` / `register_prior` (the plugin
+class needs the first).  The intended standalone
+distribution name is `partransform` (free on PyPI; `parspace` / `paramspace`
+are taken), with `ConstraintManager` exported as `TransformPipeline`; the
+subpackage is the seam, the packaging move is not done yet.
 
 ## Three-Layer Architecture
 

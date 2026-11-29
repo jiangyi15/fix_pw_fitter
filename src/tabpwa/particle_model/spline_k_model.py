@@ -25,7 +25,7 @@ YAML usage::
 
 import numpy as np
 from .base import BaseModel, register_model
-from tabpwa.param_constraint import Transform
+from tabpwa.param import Transform
 
 
 # ═══════════════════════════════════════════════════════════════════
