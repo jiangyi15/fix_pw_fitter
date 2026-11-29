@@ -68,7 +68,8 @@ def main():
         # `build_event_data` already emits `bkg` (ones).  The loader does NOT
         # read that key -- `Fitter.load_npz` wants `bkg_raw` and otherwise
         # defaults to ones -- and a background-free sample cannot carry
-        # `bkg_raw = 0` either (set_data requires N_b > 0).  The background term
+        # `bkg_raw = 0` either (the likelihood needs N_b > 0 at its first
+        # evaluation).  The background term
         # is inert because `data.purity: 1.0` zeroes its scale, not because of
         # anything written here.
         print(f"  {n:,} events: momenta {mom.shape} -> mass {ev['mass'].shape} "

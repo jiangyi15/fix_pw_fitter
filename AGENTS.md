@@ -1493,12 +1493,15 @@ THE BACKGROUND COLUMN IS A SHAPE, never a normalisation: `bkg = fbg(events)` in
 the toy (`None` → ones; `fbg=lambda x: np.zeros(...)` for a strict signal-only
 column), `bg(...)` in the mixture and `bkg(...)` in the norm — one evaluator,
 `toy_pwa.bkg_values` (uniform for `None`; refuses a wrong length, non-finite or
-negative values).  The AMOUNT is `set_data`'s: `bkg_scaled = (1-p)/p · bkg / N_b`
-with `N_b` the norm sample's mean, so the norm must be built with the SAME
-function.  Counts are two Poisson draws (`n·p`, `n·(1-p)`); an EMPTY draw raises
-rather than returning a buffer with no `mass`; `purity` defaults to
-`config_purity()` (top-level → `data.purity` → `data.bg_frac`), and `p = 0` is
-generation-only because `set_data` divides by it.
+negative values).  The AMOUNT is `set_data`'s: the scale is
+`s = (1-p)/p / N_b` with `N_b` the norm sample's mean, so the norm must be built
+with the SAME function — and it is applied at COMPUTE time through the identity
+`log(P/norm + s·b) = log(P/(norm·s) + b) + log s` (the data column stays raw;
+see `_compute_bkg_scale`).  Counts are two Poisson draws (`n·p`, `n·(1-p)`); an
+EMPTY draw raises rather than returning a buffer with no `mass`; `purity`
+defaults to `config_purity()` (top-level → `data.purity` → `data.bg_frac`), and
+`p` outside `(0, 1]` is generation-only/refused — `set_data` requires
+`0 < p <= 1` (the scale divides by `p`).
 
 Tests: `tests/test_gen_toy.py` (every model shape, the TD law, the ceiling, the
 refusals) and `tests/test_toy_generator.py` (the `draw_extra` vocabulary).
@@ -1512,10 +1515,11 @@ to be loaded.  The intended design sets it explicitly
 (`set_bkg_normalisation(N_b)` / `N_b=` on the dataset spec) so that `set_data`
 does NOT depend on `set_phsp`, and the scale `s = (1-p)/(p·N_b)` and
 `log_purity_const` follow from the two inputs.  The tree still derives `N_b`
-from the phsp sample in `Fitter.set_phsp`, which is why `set_data` refuses
-without it; that order dependence is the debt, not the contract — do not extend
-it, and do not treat a phsp-derived `N_b` as the physical quantity.  Normative
-text: `docs/likelihood_layer.md` §7.4.
+from the phsp sample in `Fitter.set_phsp`, but the scale is resolved at COMPUTE
+time (the norm identity), so `set_data` and `set_phsp` ARE order-independent —
+the remaining debt is only that `N_b` is derived rather than explicit, and a
+phsp-derived `N_b` must not be read as the physical quantity.  Normative text:
+`docs/likelihood_layer.md` §7.4.
 
 ### Likelihood layer (design — not implemented)
 

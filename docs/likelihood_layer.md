@@ -416,8 +416,9 @@ reducer's list.
   self.pipeline.setup(self.datasets)      # after constraints exist (§7.2)
   ```
   No pipeline rebuild: the steps resolve names at call time.
-- **Preparation is ordered — `set_phsp` before `set_data`** (see §7.4), and it
-  is the *only* ordering the Fitter imposes.
+- **Preparation is independent: `set_data` and `set_phsp` may be called in
+  either order** (§7.4).  The background scale `(1-p)/(p·N_b)` is resolved when
+  the objective is evaluated, not when a dataset is registered.
 - `Fitter.get_nll_raw(params, resolved=None)` → `self.pipeline.run(params,
   self.datasets)`, returning `values["nll"], grads["nll"]`.
 - `Fitter(cfg, nll="standard")` / `Fitter(cfg, pipeline_spec=...)` constructor
@@ -629,20 +630,23 @@ so the dependency graph is
 `N_b` is the raw phsp integral; `s` is the only scale; every background
 carrying dataset and every constant are downstream of the same `s`.
 
-**Current tree (deviation).**  `Fitter.set_phsp` derives `N_b` from the
-phase-space sample and `Fitter.set_data` refuses without it, so the order
-dependence this section removes is what ships today; `purity == 1` no longer
-needs `N_b` (the scale is exactly 0).  The refusal's message names its cause,
-which is all the current coupling can honestly say.
+**Current tree (deviation).**  `Fitter.set_phsp` still derives `N_b` from the
+phase-space sample (rather than taking it as an input), but `set_data` no longer
+requires it: the column is stored RAW and `s` is resolved at compute time
+through the norm identity `log(P/norm + s·b) = log(P/(norm·s) + b) + log s`, so
+the two setters are order-free.  At `purity == 1` the column is zeroed at load
+and `s = 1` (`log s = 0`), so `N_b` is not needed; the remaining deviation is
+only the SOURCE of `N_b`.
 
 Two consequences of writing it as one unit:
 
 - **the scale is a model-level quantity, not a data-level one**: it must be
   written into *every* sample that carries a background (data **and** phsp),
   otherwise the background shape used by a plot or by an extended term is
-  normalised differently from the one the NLL used.  The current code only
-  scales the data sample and lets `plot_pw_groups` re-derive
-  `Σ w_phsp·bkg_raw` — the same number twice, which is the drift risk;
+  normalised differently from the one the NLL used.  The current code scales
+  neither column: it applies the factor to `norm` when the objective is
+  evaluated, and `plot_pw_groups` re-derives `Σ w_phsp·bkg_raw` — the same
+  number twice, which is the drift risk;
 - **`log_purity_const` cannot be prepared separately** from `s`: it is
   `Σw·log(1 + s·N_b)`, so a step that writes the arrays and a different step
   that writes the constant could disagree.  One derivation, several outputs
@@ -791,8 +795,10 @@ Rules:
   needs `phsp`); the §7.4 ordering becomes **data in the spec**, executed in
   list order — not a rule the user must remember;
 - backend handles are built **after** `prepare`, from `ds.raw`.  That is
-  precisely why today's code had to order `set_phsp` before `set_data`: it
-  wanted the scaled `bkg` before calling `load_data`;
+  precisely the coupling the current Fitter avoids with the norm identity (a
+  raw `bkg` column and `norm·s` at compute); the prepare step makes the
+  scaling explicit instead, so the order becomes a dependency in the spec
+  rather than a rule the caller must remember;
 - `set_data` / `set_phsp` survive as **sugar** that supplies the *default*
   prepare specs for the dataset named `"data"` / `"phsp"`.  Existing callers
   and configs are unchanged, and the defaults are visible in `to_spec()`
@@ -999,9 +1005,9 @@ Rules:
 17. `Dataset.cache`: a value written in `setup` is reused across iterations
     and recomputed when the dataset is replaced; per-step namespaces do not
     collide; `__call__` cannot write the cache (protocol test).
-18. **Preparation order**: `set_data` before `set_phsp` raises with the
-    `N_b` message; after both, `data["bkg"]` equals
-    `bkg_raw·(1-p)/p/N_b` (bit-identical to the current implementation) and
+18. **Preparation order**: `set_data` before `set_phsp` does NOT raise; after
+    both, the background scale is `(1-p)/p/N_b` — applied to the column in the
+    prepared form, or to `norm` in the identity form — and
     `meta["log_purity_const"] == -log(p)·Σw`; phsp weights in the record sum
     to 1 and `meta["sumw_raw"]` keeps the original; `bkg` is unchanged by a
     parameter change (it is prepared, not computed per iteration).

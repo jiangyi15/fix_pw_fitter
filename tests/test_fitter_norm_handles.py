@@ -155,5 +155,7 @@ def test_free_clears_the_norm_handle_and_a_reuse_must_reload_the_phase_space():
     assert f._phsp_n == 0
 
     # the discriminating assertion: set_data alone cannot resurrect the norm
-    with pytest.raises(RuntimeError, match="requires set_phsp"):
-        f.set_data(_samples(8, 2.1, 0.5, 1.0))
+    # (the data setter is order-free now, so the failure belongs to get_nll)
+    f.set_data(_samples(8, 2.1, 0.5, 1.0))
+    with pytest.raises(RuntimeError, match="Phase space not set"):
+        f.get_nll(f.initial_values(seed=1))

@@ -189,8 +189,8 @@ class Fitter:
         # Background / purity parameters (computed during set_phsp/set_data)
         self._purity = None           # purity fraction from config
         self._N_b = None              # sum(phsp_weight * bkg) / sum(phsp_weight)
-        self._bkg_scale = None        # (1-purity)/purity / N_b for bkg scaling
         self._log_purity_const = 0.0  # -log(purity) * sum(data_weight)
+        self._sumw = 0.0              # sum(data_weight), for the scale identity
 
         # Last evaluated x vector (stored by get_nll for interrupt checkpoint)
         self._last_xk = None
@@ -580,64 +580,70 @@ class Fitter:
             purity = data.get("purity", data.get("bg_frac", 1.0))
         return 1.0 if purity is None else float(purity)
 
+    def _compute_bkg_scale(self):
+        """The kernel's background factor ``s``, resolved at compute time.
+
+        The data column is loaded RAW (``p < 1``), and the objective is
+
+            log(P/norm + s·b) = log(P/(norm·s) + b) + log(s),
+            s = (1-p)/(p·N_b)
+
+        so ``s`` only has to exist when the likelihood is evaluated, not when
+        the data is loaded — which is what makes ``set_data`` and ``set_phsp``
+        order-independent.  ``p == 1`` returns 1 (the column is zeroed at load
+        and ``s·b`` is 0; ``log 1 = 0``).
+
+        ``N_b`` still comes from the phase space (weights normalised to 1):
+        ``N_b = Σ w_phsp·b_phsp``.  A phsp with no positive background has no
+        finite scale and says so here, at the first evaluation.
+        """
+        p = self._purity if self._purity is not None else 1.0
+        if p == 1.0:
+            return 1.0
+        if self._N_b is None or not (self._N_b > 0):
+            raise RuntimeError(
+                f"the background normalisation is unknown (N_b = "
+                f"{self._N_b!r}); the scale is (1-p)/p/N_b, so the phase "
+                f"space needs a positive 'bkg' column (set_phsp()).")
+        return (1.0 - p) / p / self._N_b
+
     def set_data(self, data):
         """Set data (real events) for negative log-likelihood.
 
-        Reads purity from config and scales bkg:
-          bkg_scaled = (1-purity)/purity * bkg_raw / N_b
-        where N_b is the average phsp background (computed in set_phsp).
+        Reads purity from the config.  At ``purity < 1`` the ``bkg`` column is
+        kept RAW and the factor ``(1-p)/p/N_b`` is applied to the normalisation
+        at compute time (see :meth:`_compute_bkg_scale`), so this call does NOT
+        require :meth:`set_phsp` — ``N_b`` still comes from the phase-space
+        sample, but only when the likelihood is evaluated.  At ``purity == 1``
+        the background term is exactly zero, so the column is zeroed here
+        (needing no ``N_b`` at all).
 
-        Also stores -log(purity)*sum(weights) as a constant NLL offset.
-
-        ``N_b`` is *currently* derived from the phase-space sample, so this call
-        requires ``set_phsp()`` first — a coupling the intended design removes
-        by taking ``N_b`` as an explicit input (`docs/likelihood_layer.md` §7.4;
-        not implemented).  At ``purity == 1`` the background term is exactly
-        zero, so its ``N_b`` is not required — the handle still is, because this
-        call reads the state the scale would come from (the same coupling).
+        Also stores ``-log(purity)·Σw`` as the constant NLL offset.
 
         Args:
             data: dict with keys 'mass', 'q', 'angle', 'frac', 'time',
                   'weight', 'bkg' (optional).
         """
-        # Read purity from config (default 1 → pure signal, no background)
         self._purity = self.config_purity()
-
-        # Copy data and scale bkg — ONE formula for every purity:
-        #   bkg_scaled = raw * (1-p)/p/N_b ,  log_purity_const = -log(p)·Σw
-        # (p = 1 gives scale 0 / constant 0; its N_b REQUIREMENT is skipped,
-        # because (1-p) == 0 makes N_b irrelevant to the value).
+        p = self._purity
+        if not (0.0 < p <= 1.0):
+            raise ValueError(
+                f"set_data(): purity must be in (0, 1], got {p!r}; the "
+                f"background scale is (1-p)/p/N_b.")
         data = dict(data)
         n_data = data["mass"].shape[0]
         weight = data.get("weight", np.ones(n_data))
-        p = self._purity
-        if self._phsp_scratch is None:
-            raise RuntimeError(
-                "set_data() requires set_phsp() first (the normalisation "
-                "integral is built from the phase-space sample).")
-        if self._phsp_n <= 0:
-            raise RuntimeError(
-                "set_data(): the phase-space sample is empty (0 events).")
+        self._sumw = float(np.sum(weight))
+        self._log_purity_const = -np.log(p) * self._sumw
+
+        # p < 1: RAW, the factor is applied to the norm at compute time.
+        # p == 1: the background term is zero, so zero the column now.
+        bkg = np.array(data.get("bkg", 1.0), dtype=np.float64)   # owned copy
+        if bkg.ndim == 0:
+            bkg = np.full(n_data, float(bkg), dtype=np.float64)
         if p == 1.0:
-            # pure signal: (1 - p) == 0, so N_b cannot enter the scale and a
-            # zero phsp `bkg` must not block the fit
-            self._bkg_scale = 0.0
-        else:
-            if self._N_b is None or not (self._N_b > 0):
-                # the phsp IS set here: (1-p)/p/N_b has no finite value, which
-                # is a property of the phsp's `bkg` column, not of set_phsp
-                raise RuntimeError(
-                    f"set_data(): the phase space carries no background "
-                    f"normalisation (N_b = {self._N_b!r}).  The scaling is "
-                    f"(1-p)/p/N_b, so a phsp 'bkg' column that is zero (or "
-                    f"sums to zero with its weights) cannot be used — give "
-                    f"set_phsp a positive background shape.")
-            self._bkg_scale = (1.0 - p) / p / self._N_b
-        bkg_raw = data.get("bkg", 1.0)
-        if np.isscalar(bkg_raw):
-            bkg_raw = np.full(n_data, bkg_raw, dtype=np.float64)
-        data["bkg"] = bkg_raw * self._bkg_scale
-        self._log_purity_const = -np.log(p) * np.sum(weight)
+            bkg = np.zeros_like(bkg)
+        data["bkg"] = bkg
 
         self._data_np = data
         self._data_holder = self.backend.load_data(data)
@@ -822,8 +828,9 @@ class Fitter:
         """Set phase-space data for normalization integral.
 
         Normalizes phsp weights to sum to 1 and computes N_b = mean bkg
-        (weighted average of phsp bkg). These are used by set_data for
-        the purity-based background scaling.
+        (weighted average of phsp bkg).  ``N_b`` is read at COMPUTE time by
+        the background scale ``(1-p)/p/N_b``; ``set_data`` keeps the data's
+        ``bkg`` column raw, so the two setters may be called in either order.
 
         Auto-batches if phsp is too large for GPU memory (CUDA backend).
         All input data stays on GPU permanently across get_nll calls.
@@ -844,9 +851,11 @@ class Fitter:
         b = phsp.get("bkg", np.ones(phsp["mass"].shape[0]))
         if np.isscalar(b):
             b = np.full(phsp["mass"].shape[0], b, dtype=np.float64)
-        # CURRENT derivation (design debt): N_b belongs to the background model
-        # and should be an explicit input — deriving it here is what couples
-        # set_data to set_phsp.  See docs/likelihood_layer.md §7.4.
+        # CURRENT derivation (design debt): N_b belongs to the background
+        # model and should be an explicit input, not a property of whichever
+        # sample is loaded — see docs/likelihood_layer.md §7.4.  It no longer
+        # couples the SETTERS: set_data keeps the column raw and the scale is
+        # resolved at compute time (`_compute_bkg_scale`).
         self._N_b = float(np.sum(phsp["weight"] * b)) if w_sum > 0 else 0.0
 
         self._phsp_np = phsp
@@ -1072,11 +1081,15 @@ class Fitter:
             if norm_grads[key] is not None:
                 norm_grads[key] = np.asarray(norm_grads[key])
 
-        # 2. NLL from data (with norm).  The backend returns d(NLL)/d(norm)
-        # for ITS OWN objective as ``grads["norm"]`` (native; the fitter never
-        # derives it from P).
+        # 2. NLL from data.  The data column is RAW and the background
+        # factor s = (1-p)/p/N_b is carried by the NORMALISATION:
+        #   log(P/norm + s*b) = log(P/(norm*s) + b) + log(s)
+        # so the kernel's own objective (and its dnorm) is offset by
+        # -log(s)*Σw, and dQ/dnorm = s * dQ/d(norm*s).  The backend returns
+        # d(NLL)/d(norm_eff) for ITS objective as ``grads["norm"]``.
+        s = self._compute_bkg_scale()
         nll, grads, _ = self.backend.compute(
-            params, self._data_holder, norm=norm, return_p=False)
+            params, self._data_holder, norm=norm * s, return_p=False)
 
         # 3. dNLL/dnorm comes through the returned gradient dict
         dNLL_dnorm = grads.pop("norm", None)
@@ -1084,15 +1097,12 @@ class Fitter:
             raise RuntimeError(
                 f"backend {type(self.backend).__name__} did not return "
                 f"grads['norm'] for a normed compute")
+        dNLL_dnorm = dNLL_dnorm * s          # back to the physical norm
 
-        # 4. Add purity constant: -log(purity) * sum(weight)
-        # Kernel computes -w*log(P/norm + bkg_scaled).
-        # With bkg_scaled = (1-purity)/purity * bkg_raw/N_b, we get:
-        #   Q_kernel = -w*log(P/norm + (1-p)/p * b/N_b)
-        #            = -w*log(p*P/norm + (1-p)*b/N_b) + w*log(p)
-        # So Q_true = Q_kernel - w*log(purity)
-        # NLL_true = NLL_kernel - log(purity)*sum(w)
-        nll = nll + self._log_purity_const
+        # 4. Constants: the identity's -log(s)·Σw, then the purity offset.
+        # Together they are the mixture NLL
+        #   -Σ w·log(p·P/norm + (1-p)·b/N_b).
+        nll = nll - np.log(s) * self._sumw + self._log_purity_const
 
         # 5. Combine gradients: total = direct + norm_chain, **keyed by what
         # the backend and the norm actually provide** — no hard-coded list of
@@ -1997,7 +2007,8 @@ class Fitter:
         # Compute norm and probabilities (handles batched phsp)
         norm, _ = self._compute_norm_batched(params)
         norm = float(norm)
-        _, _, P_data = self.backend.compute(params, self._data_holder, norm=norm)
+        _, _, P_data = self.backend.compute(
+            params, self._data_holder, norm=norm * self._compute_bkg_scale())
 
         # Compute P_phsp (backend handles batching internally)
         phsp_h = self._phsp_holder

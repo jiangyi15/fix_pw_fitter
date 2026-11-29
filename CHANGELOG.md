@@ -197,6 +197,17 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- `Fitter.set_data()` and `set_phsp()` are order-independent: the data's
+  background column is kept RAW and the factor `s = (1-p)/(p·N_b)` is applied
+  to the normalisation when the likelihood is evaluated, through
+  `log(P/norm + s·b) = log(P/(norm·s) + b) + log s` (the kernel's objective
+  shifts by `-log(s)·Σw`, and `dQ/dnorm` is scaled by `s`).  The fitted
+  objective is unchanged — the same mixture NLL, up to round-off — and the
+  normalisation integral still requires the phase space, so only the setters
+  are free.  `p = 1` zeroes the column at load (no `N_b` needed, `log 1 = 0`);
+  `p` outside `(0, 1]` is refused with a named error (a `p > 1` used to give a
+  negative background scale silently); `N_b` is still derived from the
+  phase-space sample.
 - The parameter-transform layer moved to the `tabpwa.param` subpackage
   (`constraint.py`, `boundary.py`, `naming.py`).  It is a LEAF: it imports no
   other `tabpwa` module, so it can be extracted as a standalone distribution.
