@@ -19,6 +19,14 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Added
 
+- `tabpwa.param.polar_to_reim` / `reim_vjp`: the plain-number polar chart of a
+  complex parameter (`z = r·e^{iθ}`, signed radius) and its vector-Jacobian
+  product.  Forward: `(x, y) = (r·cos θ, r·sin θ)`; backward:
+  `(g_r, g_θ) = Jᵀ(g_x, g_y) = (cos θ·g_x + sin θ·g_y, r·(−sin θ·g_x + cos θ·g_y))`.
+  `det J = r`, so the VJP is finite at `r = 0` (where `g_θ = 0`) while the
+  inverse map is singular and is not provided; forward-mode duals keep using
+  `tabpwa.fwd.reim`.  A transform that reads `re`/`im` can call these inside
+  its own `forward`/`backward` instead of being registered as a separate stage.
 - `spline_c_idx` particle model (`particle_model/spline_c_idx_model.py`): a
   COMPLEX cubic spline in the daughter invariant mass, carried by the
   NUMERATOR as a `BasisModel` — TFPWA's `Interp1DSplineIdx` construction (the
@@ -266,6 +274,10 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- `rho_observables.read_polar` hardcoded the `"r"`/`"i"` slot suffixes, so it
+  read the wrong slots under `build_defaults.scope(complex_tail=("rho", "phi"))`
+  (or any non-default tail).  It now reads the active `complex_tail()` and
+  converts through `tabpwa.param.polar_to_reim`.
 - HALF-INTEGER spins (`J: "1/2"`, `J: 0.5`) were unusable: `_spin_state_count`
   did `int(2*J)` on the raw config value (`ValueError: invalid literal for
   int()`), `_helicity_top_states` did `int(J)`, and `Decay.get_ls_list`

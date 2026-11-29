@@ -1302,6 +1302,12 @@ it — that direction is what lets it become a standalone distribution.
   owned here as a context variable.  `build_defaults.scope(complex_tail=…)`
   MIRRORS its value here, because `build_defaults` may import the layer but not
   the reverse.
+* `complex_ops.py` — `polar_to_reim(r, θ)` / `reim_vjp(gx, gy, r, θ)`: the
+  plain-number polar chart (`z = r·e^{iθ}`, SIGNED `r`, `det J = r`; the VJP is
+  finite at `r = 0`, only the inverse is singular there).  A transform that
+  consumes `re`/`im` calls these from its own `forward`/`backward`; it is not a
+  pipeline stage and is not registered.  `fwd.reim` stays the dual-number
+  (forward-mode) version, and the inverse map is deliberately absent.
 * `tabpwa/param_plugins.py` — the transforms that read the particle registry
   (`BWParamsTransform`); the ~16 particle-model transforms stay beside their
   models and import `tabpwa.param`.  Importing `tabpwa` registers the plugin

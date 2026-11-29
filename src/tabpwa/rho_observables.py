@@ -9,9 +9,9 @@ All functions operate on the *resolved* parameter dict from
 matching ``tabpwa``'s ``build_fl_table`` convention.
 """
 import math
-import numpy as np
 from tabpwa.bw_form_factor import form_factor as bw_form_factor
 from tabpwa.particle_model.bwr_model import _two_body_cm_mom
+from tabpwa.param import complex_tail, polar_to_reim
 
 
 # ── B→ρρ coupling names ──────────────────────────────────────────
@@ -30,14 +30,18 @@ RHO_LS_NAMES = {
 def read_polar(resolved, base):
     """Read a complex value from the resolved dict (polar convention).
 
-    ``resolved[base + <magnitude suffix>]`` = magnitude *r*
+    ``resolved[base + <magnitude suffix>]`` = radius *r*
     ``resolved[base + <phase suffix>]`` = phase *θ*
+
+    The suffixes are the ACTIVE ``complex_tail()`` (``("r", "i")`` by default,
+    ``("rho", "phi")`` inside ``build_defaults.scope(complex_tail=...)``).
 
     Returns ``r·exp(i·θ)``.
     """
-    r = float(resolved[base + "r"])
-    theta = float(resolved[base + "i"])
-    return r * np.exp(1j * theta)
+    mag, phase = complex_tail()
+    x, y = polar_to_reim(float(resolved[base + mag]),
+                         float(resolved[base + phase]))
+    return complex(x, y)
 
 
 def bw_form_factor_polar(L, q_phys=None, R=3.0):

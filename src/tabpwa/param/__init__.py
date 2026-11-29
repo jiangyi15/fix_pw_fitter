@@ -10,6 +10,7 @@ that reads the particle registry.
 from .boundary import Boundary, BoundTransform, START_GRAD
 from .naming import (DEFAULT_COMPLEX_TAIL, complex_tail, phase_name,
                      set_complex_tail, reset_complex_tail)
+from .complex_ops import polar_to_reim, reim_vjp
 from .constraint import (CKProduct, VariableRegistry, NameResolution, Transform,
                          SympyTransform, LinearTransform, ScaleTransform,
                          FixedValueTransform, UnBlindTransform, Prior,
@@ -23,6 +24,7 @@ __all__ = [
     "Boundary", "BoundTransform", "START_GRAD",
     "DEFAULT_COMPLEX_TAIL", "complex_tail", "phase_name",
     "set_complex_tail", "reset_complex_tail",
+    "polar_to_reim", "reim_vjp",
     "CKProduct", "VariableRegistry", "NameResolution", "Transform",
     "SympyTransform", "LinearTransform", "ScaleTransform",
     "FixedValueTransform", "UnBlindTransform", "Prior", "GaussianPrior",
