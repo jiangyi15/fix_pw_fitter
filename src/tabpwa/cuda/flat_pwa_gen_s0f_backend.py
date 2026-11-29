@@ -15,7 +15,7 @@ A multi-BW chain (``n_res != 1``) is rejected at construction with a
 ``grads["coeff"][m] == 0.0`` for every column of a fixed wave — a fixed
 parameter has no ``x`` direction.
 """
-from .core import register_backend
+from tabpwa.backends.core import register_backend
 from tabpwa.cuda import _flat_pwa_gen_s0f as _k
 
 

@@ -15,7 +15,7 @@ so the *grouped* objective of this model is available here too (the
 grouped-vs-per-event comparison in the ``cuda_v5_pwa_gen_*`` fixtures needs
 a pwa_gen reference at the same group size).
 """
-from .core import ComputeBackend, register_backend
+from tabpwa.backends.core import ComputeBackend, register_backend
 
 
 @register_backend("cpu_pwa_gen", model="pwa")

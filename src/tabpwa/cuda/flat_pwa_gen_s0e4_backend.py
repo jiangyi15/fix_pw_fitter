@@ -6,7 +6,7 @@ Thin registration shim; the kernel lives in
 :mod:`tabpwa.cuda._flat_pwa_gen_s0e4`.  A multi-BW chain (``n_res != 1``) is
 rejected at construction with a ``ValueError`` naming ``cuda_flat_pwa_gen2``.
 """
-from .core import register_backend
+from tabpwa.backends.core import register_backend
 from tabpwa.cuda import _flat_pwa_gen_s0e4 as _k
 
 

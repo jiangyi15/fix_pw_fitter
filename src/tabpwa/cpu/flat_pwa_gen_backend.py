@@ -53,7 +53,7 @@ import os
 import numpy as np
 from cffi import FFI
 
-from .core import ComputeBackend, register_backend
+from tabpwa.backends.core import ComputeBackend, register_backend
 
 _ffi = None
 _lib = None

@@ -1,6 +1,6 @@
 """CPU backend — C + OpenMP + AVX2 accelerated (float64)."""
 import numpy as np
-from .core import ComputeBackend, register_backend
+from tabpwa.backends.core import ComputeBackend, register_backend
 
 
 @register_backend("cpu64_v3", model="flavour_tag_mix")

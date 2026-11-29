@@ -1,5 +1,5 @@
 """cpu_pwa_s0c backend — CPU (C + OpenMP) pure-PWA with s0c pole params."""
-from .core import ComputeBackend, register_backend
+from tabpwa.backends.core import ComputeBackend, register_backend
 
 
 @register_backend("cpu_pwa_s0c", model="pwa")

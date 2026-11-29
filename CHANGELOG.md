@@ -197,6 +197,13 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- The concrete CUDA and CPU backend modules moved beside their kernels:
+  `tabpwa.cuda` (`cuda.backends` for the v2/v3/v4/v5/polarised classes, one
+  `flat_*_backend` per flat kernel) and `tabpwa.cpu` (`cpu.backends`,
+  `cpu.*_backend`).  `tabpwa.backends` keeps `core`, the registry, the
+  composers/transports (`integrated*`, `auto`, `_fixed_coeff`, `shard`,
+  `mpi*`) and the NumPy/ONNX references.  Registry names, classes and configs
+  are unchanged; the deep paths `tabpwa.backends.cuda_*` / `cpu_*` are gone.
 - A fresh `Fitter` no longer needs manual `set_data`/`set_phsp` when its
   config declares the datasets: the first `get_nll`/`plot` loads the missing
   ones through `load_dataset` (at most once, never replacing a dataset the

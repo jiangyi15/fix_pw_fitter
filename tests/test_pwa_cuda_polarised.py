@@ -65,7 +65,7 @@ def pol_fixture():
 
 
 def _make_backend(kc):
-    from tabpwa.backends.cuda_backends import CUDAPolarisedBackend
+    from tabpwa.cuda.backends import CUDAPolarisedBackend
     try:
         return CUDAPolarisedBackend(kc, batch_size=16)
     except (RuntimeError, OSError) as e:

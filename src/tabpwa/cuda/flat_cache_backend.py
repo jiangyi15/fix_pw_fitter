@@ -3,7 +3,7 @@
 Thin registration shim; the kernel and its backend-internal dedup live in
 :mod:`tabpwa.cuda._flat_cache_pwa_gen`.
 """
-from .core import register_backend
+from tabpwa.backends.core import register_backend
 from tabpwa.cuda import _flat_cache_pwa_gen as _k
 
 

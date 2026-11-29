@@ -410,7 +410,7 @@ Implementations: **NumpyKernel** (reference), **CUDAKernelV3/V2** (f64/f32),
 Wraps a kernel with a uniform API for the Fitter. Handles batching, `return_p` semantics, and optional pre‑computation (e.g. Gram matrices for IntegratedBackend).
 
 ```python
-class _CUDABackend(ComputeBackend):   # backends/cuda_backends.py
+class _CUDABackend(ComputeBackend):   # cuda/backends.py
     def load_data(self, data_np) → Handle
     def compute(self, params, handle, norm=None, return_p=True)
     def free(self)

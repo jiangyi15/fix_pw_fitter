@@ -24,7 +24,7 @@ registered twice keeps only the winning registration's tags — so declaring it
 in one place is what keeps "which suites sweep this backend" from depending on
 import order.
 """
-from .core import register_backend
+from tabpwa.backends.core import register_backend
 from tabpwa.cuda import _flat_pwa_gen_ampcache32 as _k
 
 

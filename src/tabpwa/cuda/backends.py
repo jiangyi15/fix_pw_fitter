@@ -1,6 +1,11 @@
-"""CUDA backends — GPU-accelerated computation (f64 and f32)."""
+"""CUDA backends — GPU-accelerated computation (f64 and f32).
+
+Importing this module registers the whole CUDA family: the v2/v3/v4/v5 and
+polarised classes defined here, plus the 16 flat-config registrations it
+imports at the bottom (one ``flat_*_backend`` module per flat kernel).
+"""
 import numpy as np
-from .core import ComputeBackend, register_backend
+from tabpwa.backends.core import ComputeBackend, register_backend
 
 
 class _CUDABackend(ComputeBackend):
@@ -574,3 +579,23 @@ class CUDAKernelV5PWAS0CWBackend(_CUDABackend):
             grads = dict(grads)
             grads["norm"] = float(dn)
         return Q, grads, P
+
+# ── the flat-config registrations (imported for their side effects) ─────
+from . import (  # noqa: F401
+    flat_cache_backend,
+    flat_pwa_gen_backend,
+    flat_pwa_gen2_backend,
+    flat_pwa_gen_1bw_backend,
+    flat_pwa_gen_fslot_backend,
+    flat_pwa_gen_s0c_backend,
+    flat_pwa_gen_s0c2_backend,
+    flat_pwa_gen_s0e_backend,
+    flat_pwa_gen_s0e2_backend,
+    flat_pwa_gen_s0e3_backend,
+    flat_pwa_gen_s0e4_backend,
+    flat_pwa_gen_s0e5_backend,
+    flat_pwa_gen_s0f_backend,
+    flat_pwa_gen_s0g_backend,
+    flat_pwa_gen_ampcache_backend,
+    flat_pwa_gen_ampcache32_backend,
+)

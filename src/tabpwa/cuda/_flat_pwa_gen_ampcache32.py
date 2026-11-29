@@ -785,7 +785,7 @@ class CUDAFlatPwaGenAmpCache32Backend(ComputeBackend):
     ``params["coeff"]`` and guarded per handle thereafter.
 
     The capability tag is declared by the ALIAS registration in
-    ``tabpwa.backends.cuda_flat_pwa_gen_ampcache32_backend`` (the same split
+    ``tabpwa.cuda.flat_pwa_gen_ampcache32_backend`` (the same split
     s0f/s0g use), so the tag has exactly ONE owner: a name registered twice
     keeps only the winning module's tags, and a second declaration here could
     be silently overridden or silently win.

@@ -274,7 +274,7 @@ def test_the_four_dedups_are_byte_exact():
     — a dedup that merged two different rows would still produce repeatable
     numbers, so only this pins it.
     """
-    from tabpwa.backends.cpu_flat_pwa_gen_backend import (_dedup_uses,
+    from tabpwa.cpu.flat_pwa_gen_backend import (_dedup_uses,
                                                           _uslot_map)
     f, kc, _params, _data = _pair("tests/config_pwa_gen_km.yml")
     fl = np.asarray(kc["fl_table"]).reshape(-1,
@@ -309,7 +309,7 @@ def test_is_an_untagged_pwa_gen_leaf():
 def test_own_source_library_and_symbols():
     """A NEW kernel: its own ``.c``, its own ``.so``, its own symbols."""
     import tabpwa.cpu as cpu_pkg
-    from tabpwa.backends import cpu_flat_pwa_gen_backend as mod
+    from tabpwa.cpu import flat_pwa_gen_backend as mod
     src = os.path.join(os.path.dirname(os.path.abspath(cpu_pkg.__file__)),
                        "kernels_cpu_flat_pwa_gen.c")
     assert os.path.exists(src)
@@ -415,7 +415,7 @@ def _build_avx2(tmp_path):
 @pytest.fixture
 def two_builds(tmp_path):
     """(native kernel factory, avx2 kernel factory), restoring the module."""
-    from tabpwa.backends import cpu_flat_pwa_gen_backend as mod
+    from tabpwa.cpu import flat_pwa_gen_backend as mod
     mod._load_lib()
     ffi, native = mod._ffi, mod._lib
     avx2 = ffi.dlopen(_build_avx2(tmp_path))

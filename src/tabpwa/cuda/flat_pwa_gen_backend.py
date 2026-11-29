@@ -4,7 +4,7 @@ Thin wrapper: registers the backend class and forwards to the kernel in
 :mod:`tabpwa.cuda._flat_pwa_gen`.  The kernel is a standalone case-1 copy
 (own ``.cu``/``.so``/wrapper/symbols) and reads the full, non-deduped config.
 """
-from .core import register_backend
+from tabpwa.backends.core import register_backend
 from tabpwa.cuda import _flat_pwa_gen as _k
 
 

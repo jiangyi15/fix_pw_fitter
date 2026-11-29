@@ -15,7 +15,7 @@ naming ``cuda_flat_pwa_gen2``; a log-sum group too large for one block is
 rejected naming ``cuda_flat_pwa_gen_s0f``.  With a mask on,
 ``grads["coeff"][m] == 0.0`` for every column of a fixed wave.
 """
-from .core import register_backend
+from tabpwa.backends.core import register_backend
 from tabpwa.cuda import _flat_pwa_gen_s0g as _k
 
 

@@ -83,7 +83,7 @@ def test_spin_gradients_match_fd():
 def test_default_backend_is_cuda():
     """polarised_pwa's default backend is the CUDA one — never a silent
     numpy fallback (the numpy reference stays explicit-only)."""
-    from tabpwa.backends.cuda_backends import CUDAPolarisedBackend
+    from tabpwa.cuda.backends import CUDAPolarisedBackend
     try:
         f = Fitter(_cfg())
     except (RuntimeError, OSError) as e:

@@ -90,6 +90,13 @@ the topics that would make it unwieldy.
 
 ## Backend Selection
 
+Concrete CUDA backends live in `tabpwa/cuda` (`cuda/backends.py` for the
+v2/v3/v4/v5/polarised classes, one `flat_*_backend.py` per flat kernel); the
+CPU family lives in `tabpwa/cpu` (`cpu/backends.py`).  `tabpwa/backends/`
+keeps `core` (interface + registry), the composers/transports (`integrated*`,
+`auto`, `_fixed_coeff`, `shard`, `mpi*`) and the NumPy/ONNX references; the
+registry names and every config are unchanged.
+
 | Backend | Flag | Note |
 |---------|------|------|
 | **Integrated** | `{"name": "integrated", "base": "cuda_v3_cache"}` | Gram-matrix norm + base backend for the data NLL. TD model only (`n_blocks=8`); pure PWA uses `integrated_pwa`. Default base `cuda_v3_cache`. |

@@ -1,25 +1,7 @@
-"""``cpu_flat_pwa_gen_cached2`` — the cached flat kernel with the AMPLITUDE as ONE PRODUCT.
-
-Case-1 copy of :mod:`tabpwa.backends.cpu_flat_pwa_gen_cached_backend`: the
-same ``us`` cache, the same fill routines, the same denominator, grouped
-objective and gradients — but the amplitude cache is
-
-    ``pfa[(wave·P + p)·ne]`` = ``fa·fl·num`` per (event, wave, projection),
-
-folded in the GPU tile's order (``F = fl·num`` first, then ``F·fa``), instead
-of the split ``fa`` (per deduped column) + ``fn = num·fl`` (per wave) that the
-reduce multiplied back together.  The ordering moved, so this variant is NOT
-bit-identical to the split one (measured: ≤ 16 ulp of the observable, reported
-by its own fixture); against the UNCACHED kernel it sits at the same floors.
-
-The bytes are ``(n_uslot + N·P)·16`` per event against the split's
-``(n_uslot + n_fa + N)·16``, so the product wins iff ``n_fa > N·(P−1)``:
-always at ``P = 1`` (up to 2x), a TIE on the production shape
-(``P = 2, n_fa = N = 26`` -> 832 B either way), and the split wins for large
-``P`` unless the dedup is strong.  Both shapes are measured.
+"""``cpu_flat_pwa_gen_cached`` — the flat ``pwa_gen`` kernel WITH load-time caches.
 
 Case-1 copy of :mod:`tabpwa.cpu._flat_pwa_gen`'s kernel
-(``kernels_cpu_flat_pwa_gen_cached2.c``): the same algorithm, the same fp64
+(``kernels_cpu_flat_pwa_gen_cached.c``): the same algorithm, the same fp64
 arithmetic, the same gradients — plus the two caches the GPU tile keeps in
 VRAM (``us`` and ``amp``), built once per ``load_data``.
 
@@ -62,7 +44,7 @@ fitter holds (phase space + data) are independent (AGENTS gotcha 15).
 import numpy as np
 from cffi import FFI
 
-from .core import ComputeBackend, register_backend
+from tabpwa.backends.core import ComputeBackend, register_backend
 
 _ffi = None
 _lib = None
@@ -73,12 +55,12 @@ STAGE_NAMES = ("w=gamma*coeff", "cache read", "den", "fwd+bwd", "accumulate",
 
 
 def _load_lib():
-    """Build/load ``libcpu_kernels_cpu_flat_pwa_gen_cached2.so`` (cached)."""
+    """Build/load ``libcpu_kernels_cpu_flat_pwa_gen_cached.so`` (cached)."""
     global _ffi, _lib
     if _ffi is None:
         ffi = FFI()
         ffi.cdef("""
-void* cpu_flat_pwa_gen_cached2_create(
+void* cpu_flat_pwa_gen_cached_create(
     const double*,int,int, const int*,const int*,int, const int*,
     const double*,const double*,int, const int*,const int*,int, const int*,
     const double*,const double*,int, const int*,const int*,int,
@@ -87,24 +69,24 @@ void* cpu_flat_pwa_gen_cached2_create(
     const int*,const int*,const double*,const double*,const int*,int,
     double,double,int, double,double,int,
     int,int,int,int,int, int,int,int, int,int,int);
-void cpu_flat_pwa_gen_cached2_free_ctx(void*);
-const char* cpu_flat_pwa_gen_cached2_isa(void);
-void* cpu_flat_pwa_gen_cached2_load(void*,const double*,const double*,
+void cpu_flat_pwa_gen_cached_free_ctx(void*);
+const char* cpu_flat_pwa_gen_cached_isa(void);
+void* cpu_flat_pwa_gen_cached_load(void*,const double*,const double*,
     const double*,const double*,const double*,int);
-void cpu_flat_pwa_gen_cached2_free(void*);
-double cpu_flat_pwa_gen_cached2_compute(void*,void*,
+void cpu_flat_pwa_gen_cached_free(void*);
+double cpu_flat_pwa_gen_cached_compute(void*,void*,
     const double*,const double*,const double*,
     double,int, double*,double*,double*, double*,int,double*, long long*);
 """)
         _ffi = ffi
     if _lib is None:
         from tabpwa.cpu.build import ensure
-        lib_path = ensure("kernels_cpu_flat_pwa_gen_cached2.c",
-                          "libcpu_kernels_cpu_flat_pwa_gen_cached2.so")
+        lib_path = ensure("kernels_cpu_flat_pwa_gen_cached.c",
+                          "libcpu_kernels_cpu_flat_pwa_gen_cached.so")
         if not lib_path:
             raise RuntimeError(
-                "cpu_flat_pwa_gen_cached2: the CPU library could not be built "
-                "(kernels_cpu_flat_pwa_gen_cached2.c needs AVX2+FMA: gcc "
+                "cpu_flat_pwa_gen_cached: the CPU library could not be built "
+                "(kernels_cpu_flat_pwa_gen_cached.c needs AVX2+FMA: gcc "
                 "-shared -fPIC -O3 -march=native -fopenmp -lm)")
         _lib = _ffi.dlopen(lib_path)
     return _lib
@@ -134,7 +116,7 @@ def _uslot_map(basis_table, basis_m_index):
     n = int(bas.shape[0])
     if bmi.size != n:
         raise ValueError(
-            f"cpu_flat_pwa_gen_cached2: basis_m_index has {bmi.size} entries, "
+            f"cpu_flat_pwa_gen_cached: basis_m_index has {bmi.size} entries, "
             f"expected n_basis = {n}")
     re, im = np.ascontiguousarray(bas.real), np.ascontiguousarray(bas.imag)
     seen, u_row, u_col, slot = {}, [], [], np.zeros(n, np.int32)
@@ -155,7 +137,7 @@ def _matrix_angle_csr(am, n_wave, n_proj):
     n_ab, ncol = am.shape
     if ncol != n_proj * n_wave:
         raise ValueError(
-            f"cpu_flat_pwa_gen_cached2: matrix_angle has {ncol} columns, "
+            f"cpu_flat_pwa_gen_cached: matrix_angle has {ncol} columns, "
             f"expected n_proj·n_wave = {n_proj}·{n_wave}")
     ar = np.ascontiguousarray(am.real)
     ai = np.ascontiguousarray(am.imag)
@@ -191,7 +173,7 @@ def _gamma_csr(gamma_matrix, n_wave, n_res, n_basis, slot_of_basis):
     g = np.ascontiguousarray(np.asarray(gamma_matrix, np.float64))
     if g.shape != (n_wave, n_res, n_basis):
         raise ValueError(
-            f"cpu_flat_pwa_gen_cached2: gamma_matrix has shape {g.shape}, "
+            f"cpu_flat_pwa_gen_cached: gamma_matrix has shape {g.shape}, "
             f"expected (n_wave, n_res, n_basis) = ({n_wave}, {n_res}, "
             f"{n_basis})")
     gf = g.reshape(n_wave * n_res, n_basis)
@@ -201,7 +183,7 @@ def _gamma_csr(gamma_matrix, n_wave, n_res, n_basis, slot_of_basis):
         idx = np.nonzero(gf[kr] != 0.0)[0]
         if idx.size == 0:
             raise ValueError(
-                f"cpu_flat_pwa_gen_cached2: wave/factor {kr} selects no basis "
+                f"cpu_flat_pwa_gen_cached: wave/factor {kr} selects no basis "
                 f"column (gamma row is all zero) — its denominator would be 0")
         off[kr] = len(m)
         for mm in idx:
@@ -213,7 +195,7 @@ def _gamma_csr(gamma_matrix, n_wave, n_res, n_basis, slot_of_basis):
             np.asarray(u, np.int32), np.asarray(w, np.float64))
 
 
-class CPUFlatPwaGenCached2Handle:
+class CPUFlatPwaGenCachedHandle:
     """One loaded sample: the two caches plus its own ``P`` buffer."""
 
     __slots__ = ("ptr", "ne", "cache_bytes", "_lib", "_keep")
@@ -228,7 +210,7 @@ class CPUFlatPwaGenCached2Handle:
     def free(self):
         """Idempotent: the second call (and a NULL handle) is a no-op."""
         if self.ptr is not None:
-            self._lib.cpu_flat_pwa_gen_cached2_free(self.ptr)
+            self._lib.cpu_flat_pwa_gen_cached_free(self.ptr)
             self.ptr = None
 
     def __del__(self):
@@ -238,7 +220,7 @@ class CPUFlatPwaGenCached2Handle:
             pass
 
 
-class CPUKernelFlatPwaGenCached2:
+class CPUKernelFlatPwaGenCached:
     """The flat ``pwa_gen`` config with load-time caches (fp64, AVX-512/AVX2)."""
 
     def __init__(self, config, batch_size=50000, resolution_size=1,
@@ -246,14 +228,14 @@ class CPUKernelFlatPwaGenCached2:
         global _lib
         if "fl_index" in config or "num_index" in config:
             raise ValueError(
-                "cpu_flat_pwa_gen_cached2: pass the FULL (non-deduped) config — "
+                "cpu_flat_pwa_gen_cached: pass the FULL (non-deduped) config — "
                 "this backend reads every row where the builder emits it, and "
                 "a config that already carries fl_index/num_index has a "
                 "different row layout")
         resolution_size = int(resolution_size)
         if resolution_size < 1:
             raise ValueError(
-                "cpu_flat_pwa_gen_cached2: resolution_size must be >= 1, got "
+                "cpu_flat_pwa_gen_cached: resolution_size must be >= 1, got "
                 f"{resolution_size}")
         c = config
         self.config = c
@@ -261,7 +243,7 @@ class CPUKernelFlatPwaGenCached2:
         num = np.asarray(c["num_table"])
         if fl.ndim != 3 or num.ndim != 3:
             raise ValueError(
-                "cpu_flat_pwa_gen_cached2: the config must carry the FULL "
+                "cpu_flat_pwa_gen_cached: the config must carry the FULL "
                 f"tables — fl_table (n_wave, n_decay, n_interp) and num_table "
                 f"(n_wave, n_res, n_interp); got {fl.shape} / {num.shape}")
 
@@ -340,7 +322,7 @@ class CPUKernelFlatPwaGenCached2:
             return _ffi.cast("int*", _ffi.from_buffer(arr))
 
         flags = 1 if self.general_cos else 0     # CFPGC_FLAG_GENERAL_COS
-        self._ctx = self._lib.cpu_flat_pwa_gen_cached2_create(
+        self._ctx = self._lib.cpu_flat_pwa_gen_cached_create(
             _D(fl_tab), len(fl_tab), self._q_bins,
             _I(self._fl_row), _I(self._fl_col), int(self._fl_row.size),
             _I(self._fl_use),
@@ -363,25 +345,21 @@ class CPUKernelFlatPwaGenCached2:
             self.resolution_size, self.batch_size, flags)
         if not self._ctx:
             raise RuntimeError(
-                "cpu_flat_pwa_gen_cached2: context creation failed")
+                "cpu_flat_pwa_gen_cached: context creation failed")
 
     # ── reporting ───────────────────────────────────────────────────────
     @property
     def cache_bytes_per_event(self):
-        """``us`` + the product ``pfa``: (n_uslot + n_wave·n_proj)·16 B.
-
-        The split variant's is (n_uslot + n_fa + n_wave)·16; see the module
-        docstring for when the product wins.
-        """
-        return (self.n_uslot + self.n_wave * self.n_proj) * 16
+        """``us`` + ``fa`` + ``fn``, fp64: (n_uslot + n_fa + n_wave)·16 B."""
+        return (self.n_uslot + self._n_fa + self.n_wave) * 16
 
     def kernel_stats(self):
         """Shape / dedup / vectorisation / cache facts (one dict)."""
         import os
         return {
-            "backend": "cpu_flat_pwa_gen_cached2",
+            "backend": "cpu_flat_pwa_gen_cached",
             "lanes": 8,                     # LOGICAL lanes, both builds
-            "isa": str(_ffi.string(self._lib.cpu_flat_pwa_gen_cached2_isa())
+            "isa": str(_ffi.string(self._lib.cpu_flat_pwa_gen_cached_isa())
                        .decode()),
             "threads": len(os.sched_getaffinity(0)),
             "n_wave": self.n_wave, "n_proj": self.n_proj,
@@ -394,7 +372,7 @@ class CPUKernelFlatPwaGenCached2:
             "n_fa_nz": int(self._fa_r.size),
             "resolution_size": self.resolution_size,
             "general_cos": self.general_cos,
-            #: the LOAD-TIME caches, fp64 bytes per event (the PRODUCT form)
+            #: the LOAD-TIME caches, fp64 bytes per event
             "cache_bytes": self.cache_bytes_per_event,
             "cache_bytes_per_event": self.cache_bytes_per_event,
         }
@@ -425,7 +403,7 @@ class CPUKernelFlatPwaGenCached2:
         b = np.ascontiguousarray(np.asarray(
             np.full(ne, float(b)) if np.isscalar(b) else b,
             np.float64).ravel())
-        ptr = self._lib.cpu_flat_pwa_gen_cached2_load(
+        ptr = self._lib.cpu_flat_pwa_gen_cached_load(
             self._ctx,
             _ffi.cast("double*", _ffi.from_buffer(mass_s)),
             _ffi.cast("double*", _ffi.from_buffer(q_s)),
@@ -433,8 +411,8 @@ class CPUKernelFlatPwaGenCached2:
             _ffi.cast("double*", _ffi.from_buffer(w)),
             _ffi.cast("double*", _ffi.from_buffer(b)), ne)
         if not ptr:
-            raise RuntimeError("cpu_flat_pwa_gen_cached2: load_data failed")
-        h = CPUFlatPwaGenCached2Handle(
+            raise RuntimeError("cpu_flat_pwa_gen_cached: load_data failed")
+        h = CPUFlatPwaGenCachedHandle(
             ptr, self._lib, ne, ne * self.cache_bytes_per_event)
         # `w` and `b` are borrowed by the C handle for the whole fit
         h._keep = (w, b)
@@ -443,7 +421,7 @@ class CPUKernelFlatPwaGenCached2:
     def free(self):
         """Context only.  Handles are owned by whoever called ``load_data``."""
         if getattr(self, "_ctx", None):
-            self._lib.cpu_flat_pwa_gen_cached2_free_ctx(self._ctx)
+            self._lib.cpu_flat_pwa_gen_cached_free_ctx(self._ctx)
             self._ctx = None
 
     def __del__(self):
@@ -458,16 +436,16 @@ class CPUKernelFlatPwaGenCached2:
         """``(Q, grads, P)`` from the caches; ``stage_ns`` adds the split."""
         if data_handle.ptr is None:
             raise RuntimeError(
-                "cpu_flat_pwa_gen_cached2: this data handle was already freed")
+                "cpu_flat_pwa_gen_cached: this data handle was already freed")
         ck = np.asarray(params["ck"], np.complex128).ravel()
         coeff = np.asarray(params["coeff"], np.float64).ravel()
         if ck.size != self.n_wave:
             raise ValueError(
-                f"cpu_flat_pwa_gen_cached2: ck has {ck.size} entries, expected "
+                f"cpu_flat_pwa_gen_cached: ck has {ck.size} entries, expected "
                 f"n_wave = {self.n_wave}")
         if coeff.size != self.n_basis:
             raise ValueError(
-                f"cpu_flat_pwa_gen_cached2: coeff has {coeff.size} entries, "
+                f"cpu_flat_pwa_gen_cached: coeff has {coeff.size} entries, "
                 f"expected n_basis = {self.n_basis}")
         ck = np.ascontiguousarray(ck)
         ck_r = np.ascontiguousarray(ck.real)
@@ -483,7 +461,7 @@ class CPUKernelFlatPwaGenCached2:
             stages = _ffi.new("long long[%d]" % len(STAGE_NAMES))
         else:
             stages = _ffi.NULL
-        Q = self._lib.cpu_flat_pwa_gen_cached2_compute(
+        Q = self._lib.cpu_flat_pwa_gen_cached_compute(
             self._ctx, data_handle.ptr,
             _ffi.cast("double*", _ffi.from_buffer(coeff)),
             _ffi.cast("double*", _ffi.from_buffer(ck_r)),
@@ -508,14 +486,14 @@ class CPUKernelFlatPwaGenCached2:
         return float(Q), grads, P
 
 
-@register_backend("cpu_flat_pwa_gen_cached2", model="pwa_gen")
-class CPUFlatPwaGenCached2Backend(ComputeBackend):
-    """Backend wrapper for :class:`CPUKernelFlatPwaGenCached2` (untagged leaf)."""
+@register_backend("cpu_flat_pwa_gen_cached", model="pwa_gen")
+class CPUFlatPwaGenCachedBackend(ComputeBackend):
+    """Backend wrapper for :class:`CPUKernelFlatPwaGenCached` (untagged leaf)."""
 
     def __init__(self, kernel_config, batch_size=50000, resolution_size=1,
                  general_cos=False):
         self.kernel = None   # free/__del__ must be safe if the build fails
-        self.kernel = CPUKernelFlatPwaGenCached2(
+        self.kernel = CPUKernelFlatPwaGenCached(
             kernel_config, batch_size=batch_size,
             resolution_size=resolution_size, general_cos=general_cos)
         self.resolution_size = self.kernel.resolution_size

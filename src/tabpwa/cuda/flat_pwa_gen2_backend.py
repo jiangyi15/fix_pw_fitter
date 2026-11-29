@@ -3,7 +3,7 @@
 Thin registration shim; the kernel lives in
 :mod:`tabpwa.cuda._flat_pwa_gen2`.
 """
-from .core import register_backend
+from tabpwa.backends.core import register_backend
 from tabpwa.cuda import _flat_pwa_gen2 as _k
 
 

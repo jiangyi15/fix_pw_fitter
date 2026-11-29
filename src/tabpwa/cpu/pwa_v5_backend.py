@@ -15,7 +15,7 @@ it is bit-identical to ``cpu_pwa_gen`` (which is this same kernel at
 per group on the C path and exposed through ``grads["norm"]``
 (``dnorm_on_gpu``).
 """
-from .core import ComputeBackend, register_backend
+from tabpwa.backends.core import ComputeBackend, register_backend
 
 
 @register_backend("cpu_v5_pwa", model="pwa")
