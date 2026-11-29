@@ -156,7 +156,8 @@ class JointFitter:
         prev_fixed = dict(self.cm.fixed_slots)
         prev_bounds = self.cm.bounds.to_dict()
 
-        f = Fitter(config_file, backend=backend, cm=self.cm)
+        f = Fitter(config_file, backend=backend, cm=self.cm,
+                   autoload=bool(load_data))
         f.apply_constrains()
         if load_data:
             f.load_all_data()

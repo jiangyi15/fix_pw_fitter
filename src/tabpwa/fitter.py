@@ -9,7 +9,10 @@ Usage:
     fitter.set_same(same_params)  
     fitter.set_scale(scale_params)
     
-    # Set datasets
+    # Set datasets (optional when the config declares them: the first
+    # get_nll()/fit()/plot() loads data/phsp through load_dataset()
+    # unless a dataset was set here, and autoload=False / load_fit(
+    # load_data=False) opts out)
     fitter.set_data(data_dict)
     fitter.set_phsp(phsp_dict)
     # Override defaults via cm directly (was set_default_params)
@@ -91,7 +94,8 @@ class Fitter:
     default_constrains = {"ck_redundancy": {}, "cp_symmetry": {}, "cp_symmetry_mass": {},
                           "mass_width_bounds": {}}
 
-    def __init__(self, config_file="config_angle.yml", backend=None, cm=None):
+    def __init__(self, config_file="config_angle.yml", backend=None, cm=None,
+                 autoload=True):
         """Load config, create kernel and parameter constraint.
 
         Args:
@@ -110,6 +114,9 @@ class Fitter:
                      registered into the shared registry and the fitter
                      uses it instead of building a private one — same-name
                      parameters across configs then share one x-slot.
+            autoload: load the config's ``data``/``phsp`` on the first
+                     ``get_nll``/``plot`` when a dataset was not supplied
+                     (default True).  ``False`` keeps the manual contract.
         """
         from tabpwa.config_loader import RawConfig
         from tabpwa.amp_model import build_amplitude_model
@@ -179,6 +186,12 @@ class Fitter:
         # Raw numpy data (needed for norm gradient computation)
         self._data_np = None
         self._phsp_np = None
+
+        # first-use loading of the config's `data:` section (see
+        # _ensure_datasets); `autoload=False` / `load_fit(load_data=False)`
+        # turns it off
+        self._autoload = bool(autoload)
+        self._autoload_done = False
 
         self._phsp_scratch = None
         self._phsp_n = 0
@@ -402,6 +415,9 @@ class Fitter:
         * ``{prefix}`` — a 4-momentum prefix (``(N, n_finals, 4)`` .npy)
           with optional ``{prefix}_weight`` and ``{prefix}_bg_value``,
           converted on the fly to kernel arrays.
+
+        Strict, unlike the first-use path: BOTH datasets must be configured
+        (``_ensure_datasets`` loads whichever is missing, on demand).
 
         Returns:
             ``(data_np, phsp_np)`` — the loaded numpy dicts.
@@ -1040,8 +1056,36 @@ class Fitter:
         merged.update(d)
         self.cm.set_defaults(merged)
 
+    def _ensure_datasets(self):
+        """Load the config's ``data``/``phsp`` on FIRST use, at most once.
+
+        A fresh ``Fitter`` needs no manual ``set_data``/``set_phsp`` when the
+        config declares the datasets (``data_arr``/``phsp_arr`` or the
+        momenta prefixes): the first ``get_nll``/``plot`` loads them through
+        :meth:`load_dataset` and the ordinary setters.  A dataset the caller
+        already provided is never replaced (the ``_np`` copies are the
+        "already set" marker, and ``free()`` keeps them), and a config with no
+        data keys is a no-op — the existing "Data not set" error stands.
+
+        ``Fitter(..., autoload=False)`` / ``load_fit(..., load_data=False)``
+        disable it, so a caller who asked for a lazy/manual session still gets
+        one.
+        """
+        if not self._autoload or self._autoload_done:
+            return
+        if self._data_np is None:
+            data = self.load_dataset("data")
+            if data is not None:
+                self.set_data(data)
+        if self._phsp_np is None:
+            phsp = self.load_dataset("phsp")
+            if phsp is not None:
+                self.set_phsp(phsp)
+        self._autoload_done = True
+
     def _check_data_loaded(self):
         """Raise if data or phsp not set."""
+        self._ensure_datasets()
         if self._data_holder is None:
             raise RuntimeError("Data not set. Call set_data() first.")
         # the HANDLE the norm will use, not a count that can outlive it
@@ -2003,6 +2047,10 @@ class Fitter:
             raise ValueError("Provide result, x, or params.")
         if x is not None:
             params, _ = self.build_params(x)
+
+        # first-use loading + the named "not set" errors (never before an
+        # argument error, and never a TypeError on a None handle)
+        self._check_data_loaded()
 
         # Compute norm and probabilities (handles batched phsp)
         norm, _ = self._compute_norm_batched(params)
@@ -3186,7 +3234,7 @@ def load_fit(source, backend=None, load_data=True, cm=None, strict=True):
         return SameTopoJointFitter(source, backend=backend,
                                    load_data=load_data, cm=cm, strict=strict)
 
-    fitter = Fitter(source, backend=backend, cm=cm)
+    fitter = Fitter(source, backend=backend, cm=cm, autoload=bool(load_data))
     fitter.apply_constrains()
     if load_data:
         fitter.load_all_data()

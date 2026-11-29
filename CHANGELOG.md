@@ -197,6 +197,15 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- A fresh `Fitter` no longer needs manual `set_data`/`set_phsp` when its
+  config declares the datasets: the first `get_nll`/`plot` loads the missing
+  ones through `load_dataset` (at most once, never replacing a dataset the
+  caller supplied, not re-attempted after that first pass, and a failed load
+  is retried without re-reading the other).  A dataset supplied by hand does
+  not stop the missing one from being adopted from the config (its declared
+  path's file error surfaces if it is broken); `Fitter(autoload=False)` /
+  `load_fit(load_data=False)` / `JointFitter(load_data=False)` opt out.  A
+  config with no data keys keeps the existing "Data not set" errors.
 - `Fitter.set_data()` and `set_phsp()` are order-independent: the data's
   background column is kept RAW and the factor `s = (1-p)/(p·N_b)` is applied
   to the normalisation when the likelihood is evaluated, through

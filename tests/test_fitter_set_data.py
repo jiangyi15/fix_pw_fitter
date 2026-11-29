@@ -37,6 +37,9 @@ def _events(n, mass, q, weight_total, bkg=None):
 
 def _impure(monkeypatch, p=0.8):
     f = Fitter(CFG, backend="numpy_flat")
+    # these tests exercise the MANUAL setters (and the missing-dataset errors);
+    # first-use loading of the config's data/phsp has its own file
+    f._autoload = False
     monkeypatch.setattr(f, "config_purity", lambda: p)
     return f
 

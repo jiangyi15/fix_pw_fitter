@@ -1400,6 +1400,17 @@ Block enumeration lives on the tree: `DecayTree.block_orders()` →
 
 ### Data flow
 
+A fresh `Fitter` whose config declares `data`/`phsp` needs no manual
+`set_data`/`set_phsp`: the first `get_nll`/`plot` calls `_ensure_datasets`,
+which loads the MISSING datasets through `load_dataset` and the ordinary
+setters — at most once, never replacing one the caller supplied, and never
+re-attempted once that pass has COMPLETED (including after `free()`; a failed
+pass is retried, and the already loaded dataset is not re-read).
+`Fitter(..., autoload=False)` / `load_fit(load_data=False)` opt out, which is
+also the manual-only escape when a dataset is supplied by hand while the
+config's path for the other is broken (the config's declared dataset is
+otherwise adopted, and its file error surfaces).
+
 ```
 Fitter._data_np / _phsp_np  (numpy arrays, CPU)
   → backend.load_data(data)
