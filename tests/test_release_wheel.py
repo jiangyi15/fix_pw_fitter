@@ -5,10 +5,13 @@ needs no nvcc — the generated project (file list and tag), the manifest the
 wheel ships, and the arch/toolkit rules.  The compile path is exercised by the
 kernels' own fixtures.
 """
+import hashlib
 import importlib.util
 import json
 import pathlib
 import re
+
+from tabpwa.cuda import build as B
 import shutil
 import subprocess
 import sys
@@ -70,8 +73,12 @@ def test_the_manifest_is_what_ensure_reads(tmp_path, monkeypatch):
     (tmp_path / "libcuda_x.so").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 8)
     (tmp_path / "libcudart.so.13").write_bytes(
         b"\x7fELF\x02\x01\x01" + b"\0" * 8)
-    payload = W.manifest_payload(cudart="13", sass=["sm_120"], ptx=["sm_120"],
-                                 sources="dg", libs=["libcuda_x.so"])
+    blob = (tmp_path / "libcuda_x.so").read_bytes()
+    payload = W.manifest_payload(
+        cudart="13", sass=["sm_120"], ptx=["sm_120"], sources="dg",
+        libs=["libcuda_x.so"],
+        files={"libcuda_x.so": {"sha256": hashlib.sha256(blob).hexdigest(),
+                                "size": len(blob)}})
     (tmp_path / B.MANIFEST_NAME).write_text(json.dumps(payload))
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: "dg")
@@ -98,8 +105,8 @@ def test_any_rpath_is_an_error(tmp_path):
     (measured: a conda gcc adds its own), and even `$ORIGIN` pins a loader
     decision the artifact does not need — the runtime is preloaded."""
     W = _script()
-    if not shutil.which("gcc"):
-        pytest.skip("no gcc to build a probe")
+    if not shutil.which("gcc") or not shutil.which("readelf"):
+        pytest.skip("needs gcc and readelf")
     src = tmp_path / "x.c"
     src.write_text("int f(void){return 1;}\n")
     for i, rpath in enumerate(("/opt/nope", "$ORIGIN")):
@@ -108,10 +115,16 @@ def test_any_rpath_is_an_error(tmp_path):
                         "-o", str(lib), str(src)], check=True)
         bad = W.rpath_offenders([str(lib)])
         assert bad and bad[0][1] == rpath, (rpath, bad)
+        if rpath == "$ORIGIN":
+            # the VENDORED runtime is the one exception: NVIDIA ships it with
+            # $ORIGIN, which is relocatable (measured)
+            assert W.rpath_offenders([str(lib)], allow={"$ORIGIN"}) == []
 
 def test_an_unreadable_binary_is_an_error_not_an_absence(tmp_path):
     """A probe that did not answer is not "no RPATH" (the GPU probe's rule)."""
     W = _script()
+    if not shutil.which("readelf"):
+        pytest.skip("needs readelf")
     with pytest.raises(RuntimeError):
         W.rpath_offenders([str(tmp_path / "missing.so")])
 
@@ -124,6 +137,9 @@ def test_the_staging_dir_cannot_be_the_cwd_or_the_sources(tmp_path):
             W.safe_out(bad)
     with pytest.raises(ValueError):
         W.safe_out(str(pathlib.Path(W.REPO) / "src" / "x"))
+    for ancestor in (W.REPO, str(pathlib.Path(W.REPO).parent)):   # rmtree!
+        with pytest.raises(ValueError):
+            W.safe_out(ancestor)
     assert W.safe_out(str(tmp_path / "stage")) == str(tmp_path / "stage")
 
 
@@ -141,5 +157,17 @@ def test_the_generated_project_takes_the_core_python_floor(tmp_path):
 def test_the_manifest_records_the_toolkit():
     W = _script()
     p = W.manifest_payload(cudart="13", sass=["sm_120"], ptx=["sm_120"],
-                           cuda="13.4", sources="dg", libs=["libcuda_x.so"])
+                           cuda="13.4", sources="dg", libs=["libcuda_x.so"],
+                           files={"libcuda_x.so": {"sha256": "0" * 64,
+                                                   "size": 4}})
     assert p["cuda"] == "13.4" and p["ptx"] == ["sm_120"]
+    assert p["schema"] == 2 and p["files"]["libcuda_x.so"]["size"] == 4
+
+
+def test_the_release_digest_matches_the_consumer(tmp_path):
+    """`release/` re-implements the source digest; a drift would ship wheels that
+    every box silently refuses."""
+    W = _script()
+    src = pathlib.Path(W.REPO) / "src" / "tabpwa" / "cuda"
+    files = {p.name: str(p) for p in sorted(src.glob("kernels_*.cu"))}
+    assert W._sources_digest(files) == B._sources_digest()

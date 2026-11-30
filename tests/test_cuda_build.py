@@ -112,7 +112,8 @@ def test_a_missing_hash_file_makes_a_kernel_stale():
     hash_path = B._hash_path(src, tag)
     if not os.path.exists(hash_path):
         pytest.skip("this kernel has no companion hash to remove")
-    saved = open(hash_path).read()
+    # a hash with the CURRENT key (the tree's own may predate a key change)
+    saved = B._build_key(src, tag, B.find_nvcc())
     try:
         os.remove(hash_path)
         assert B.is_current(src, lib) is False
@@ -368,19 +369,26 @@ def test_the_build_cli_does_not_warn_about_a_duplicate_module():
 DIGEST = "sources-digest"
 
 
+BLOB = b"\x7fELF\x02\x01\x01" + b"\0" * 8
+
+
 def _shipped(tmp_path, monkeypatch, *, libs=("libcuda_x.so",),
-             sass=("sm_120",), ptx=True, cudart="13", sources=DIGEST,
+             sass=("sm_120",), ptx=("sm_120",), cudart="13", sources=DIGEST,
              caps=("12.0",), write_lib=True):
+    ptx = () if ptx is False else ptx
     """A fake wheel: a lib, its cudart and a manifest, with SCRIPT_DIR -> tmp."""
+    import hashlib
     import json
 
     if write_lib:
-        (tmp_path / "libcuda_x.so").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 8)
-    (tmp_path / "libcudart.so.13").write_bytes(
-        b"\x7fELF\x02\x01\x01" + b"\0" * 8)
+        (tmp_path / "libcuda_x.so").write_bytes(BLOB)
+    (tmp_path / "libcudart.so.13").write_bytes(BLOB)
     (tmp_path / B.MANIFEST_NAME).write_text(json.dumps({
-        "schema": 1, "cudart": cudart, "sass": list(sass), "ptx": ptx,
-        "sources": sources, "libs": list(libs)}))
+        "schema": 2, "cudart": cudart, "sass": list(sass), "ptx": list(ptx),
+        "sources": sources, "libs": list(libs),
+        "files": {"libcuda_x.so": {
+            "sha256": hashlib.sha256(BLOB).hexdigest(),
+            "size": len(BLOB)}}}))
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: DIGEST)
     monkeypatch.setattr(B, "_gpu_compute_caps", lambda: list(caps))
@@ -438,6 +446,8 @@ def test_an_explicit_arch_must_be_in_the_shipped_sass(tmp_path, monkeypatch):
     assert B.shipped_lib("libcuda_x.so") is None
     _shipped(tmp_path, monkeypatch, sass=("sm_120", "sm_121"),
              ptx=("sm_120", "sm_121"))
+    monkeypatch.setattr(B, "_override_arch", "compute_86")
+    assert B.shipped_lib("libcuda_x.so") is None      # still not an sm_86 cubin
     monkeypatch.setattr(B, "_override_arch", "sm_120,sm_121")
     assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
 
@@ -448,7 +458,7 @@ def test_a_truncated_or_non_elf_shipped_binary_is_refused(tmp_path, monkeypatch)
     _shipped(tmp_path, monkeypatch)
     (tmp_path / "libcuda_x.so").write_bytes(b"")
     assert B.shipped_lib("libcuda_x.so") is None
-    (tmp_path / "libcuda_x.so").write_bytes(b"#not an elf")
+    (tmp_path / "libcuda_x.so").write_bytes(b"#" * len(BLOB))   # same size
     assert B.shipped_lib("libcuda_x.so") is None
 
 
@@ -481,8 +491,8 @@ def test_a_partial_or_unreadable_manifest_is_ignored(tmp_path, monkeypatch):
     assert B.shipped_lib("libcuda_x.so") is None          # listed but absent
     (tmp_path / B.MANIFEST_NAME).write_text("{not json")
     assert B.shipped_manifest() is None
-    (tmp_path / B.MANIFEST_NAME).write_text('{"schema": 2}')
-    assert B.shipped_manifest() is None
+    (tmp_path / B.MANIFEST_NAME).write_text('{"schema": 1}')
+    assert B.shipped_manifest() is None      # the pre-digest schema
 
 
 def test_is_current_sees_a_shipped_binary(tmp_path, monkeypatch):
@@ -510,15 +520,15 @@ def test_a_shipped_binary_preloads_its_bundled_cudart(tmp_path, monkeypatch):
 def test_the_preload_tolerates_an_absent_or_unloadable_runtime(
         tmp_path, monkeypatch):
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
-    monkeypatch.setattr(B, "_cudart_loaded", None)
+    monkeypatch.setattr(B, "_cudart_loaded", {})
     monkeypatch.delenv("TABPWA_CUDART", raising=False)
     monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: None)
     monkeypatch.setattr("ctypes.util.find_library", lambda name: None)
     B._preload_cudart("13")                       # absent: a silent no-op
-    assert B._cudart_loaded is None
+    assert B._cudart_loaded == {}
     (tmp_path / "libcudart.so.13").write_bytes(b"not an ELF")
     B._preload_cudart("13")                       # unloadable: no raise
-    assert B._cudart_loaded is None               # a later call may retry
+    assert B._cudart_loaded == {}                 # a later call may retry
 
 
 def test_an_unusable_pin_is_reported_once(tmp_path, monkeypatch, capsys):
@@ -656,3 +666,77 @@ def test_a_preloaded_runtime_satisfies_a_no_rpath_binary(tmp_path):
         pytest.skip("this box's loader already resolves " + want)
     assert "failed-without-preload" in r.stdout, r.stdout
     assert "probe" in r.stdout, r.stdout
+
+
+def test_a_manifest_package_builds_outside_itself(tmp_path, monkeypatch):
+    """The `shipped=` wiring, not just the function: a package that carries a
+    manifest resolves BUILD_DIR outside itself (a rebuild must not overwrite
+    the wheel's own files)."""
+    import importlib.util
+    import shutil
+
+    pkg = tmp_path / "site" / "tabpwa" / "cuda"
+    pkg.mkdir(parents=True)
+    shutil.copy(B.__file__, pkg / "build.py")
+    (pkg / B.MANIFEST_NAME).write_text('{"schema": 2}')
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.delenv("TABPWA_BUILD_DIR", raising=False)
+    spec = importlib.util.spec_from_file_location("cudabuild_x", pkg / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert os.path.realpath(mod.SCRIPT_DIR) == os.path.realpath(str(pkg))
+    assert os.path.realpath(mod.BUILD_DIR) != os.path.realpath(str(pkg))
+    assert str(tmp_path / "cache") in mod.BUILD_DIR
+
+
+def test_a_failed_compile_leaves_the_target_untouched(tmp_path, monkeypatch):
+    """The compile is atomic: an interrupted/failed build must not truncate a
+    file that `ensure` (or a manifest) would load."""
+    out = tmp_path / "libx.so"
+    out.write_bytes(b"SENTINEL")
+
+    class R:
+        returncode = 1
+        stdout = stderr = "boom"
+
+    monkeypatch.setattr(B, "find_nvcc", lambda: "/usr/bin/true")
+    monkeypatch.setattr(B, "_compiler_flags", lambda: ["cc"])
+    monkeypatch.setattr(B.subprocess, "run", lambda *a, **k: R())
+    assert B._build_one("kernels_x.cu", str(out)) is False
+    assert out.read_bytes() == b"SENTINEL"
+    assert not [n for n in os.listdir(tmp_path) if n.endswith(".tmp")]
+
+
+def test_a_local_build_wins_over_a_shipped_one(tmp_path, monkeypatch):
+    """`ensure`'s precedence: a matching local build is native, so it is used
+    even when a shipped manifest is present."""
+    _shipped(tmp_path, monkeypatch)
+    build = tmp_path / "build"
+    build.mkdir()
+    local = build / "libcuda_x.so"
+    local.write_bytes(b"local")
+    (build / "kernels_x.cu.hash").write_text("K")
+    monkeypatch.setattr(B, "BUILD_DIR", str(build))
+    monkeypatch.setattr(B, "resolve_tag", lambda: "")
+    monkeypatch.setattr(B, "_hash_path",
+                        lambda src, tag=None: str(build / "kernels_x.cu.hash"))
+    monkeypatch.setattr(B, "_build_key", lambda *a, **k: "K")
+    monkeypatch.setattr(B, "_preload_cudart", lambda major: True)
+    monkeypatch.setattr(B, "find_nvcc", lambda: None)
+    assert B.ensure("kernels_x.cu", "libcuda_x.so") == str(local)
+
+
+def test_the_preload_is_per_major(tmp_path, monkeypatch):
+    """A cu12 registration cannot satisfy a cu13 kernel: the loader matches the
+    SONAME, so the memo must be keyed by major."""
+    real = "/usr/lib/x86_64-linux-gnu/libm.so.6"          # any loadable ELF
+    if not os.path.exists(real):
+        pytest.skip("no libm to stand in for a runtime")
+    bad = tmp_path / "bad.so"
+    bad.write_bytes(b"junk")
+    monkeypatch.setattr(B, "_cudart_loaded", {})
+    monkeypatch.setattr(B, "find_cudart",
+                        lambda m: real if m == "12" else str(bad))
+    assert B._preload_cudart("12") is True
+    assert B._preload_cudart("13") is False
+    assert B._preload_cudart("12") is True

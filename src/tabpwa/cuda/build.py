@@ -45,8 +45,11 @@ from tabpwa._builddirs import build_dir
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 KEY_SCHEMA = "tabpwa-kernel-v2"        # bump to invalidate every cache
 
-#: The manifest a platform wheel ships beside its binaries.
+#: The manifest a platform wheel ships beside its binaries.  Schema 2 carries
+#: the PTX archs as a LIST and a sha256+size per library (schema 1 had a boolean
+#: and no integrity data; nothing was published under it).
 MANIFEST_NAME = ".tabpwa_built.json"
+MANIFEST_SCHEMA = 2
 
 # Where the binaries AND their ``.hash`` companions go — one directory.
 # ``TABPWA_BUILD_DIR`` is the ROOT (``<root>/cuda``); otherwise the PACKAGE
@@ -80,7 +83,7 @@ def _discover():
 #: :func:`variants` is the live view).
 VARIANTS = _discover()
 
-_override_arch = None   # set via set_arch() or --arch
+_override_arch = os.environ.get("TABPWA_ARCH") or None   # set via set_arch() or --arch
 _override_tag = None    # set via set_tag() or --tag
 _tag_cache = {}
 _flags_cache = None     # compiler flag prefix, probed once (see _compiler_flags)
@@ -518,12 +521,17 @@ def _nvcc_version(nvcc):
     ``--version`` costs ~20 ms and the build key needs it per kernel; caching it
     per process is safe (the toolkit does not change underneath us).
     """
-    if nvcc not in _nvcc_versions:
+    try:
+        stamp = os.path.getmtime(nvcc)
+    except OSError:
+        stamp = 0
+    key = (nvcc, stamp)
+    if key not in _nvcc_versions:
         r = subprocess.run([nvcc, '--version'], capture_output=True, text=True)
-        m = re.search(r"release (\S+)", r.stdout or "")
+        m = re.search(r"release (\d+\.\d+)", r.stdout or "")
         full = m.group(1) if m else "unknown"
-        _nvcc_versions[nvcc] = (full, full.split(".")[0] if m else None)
-    return _nvcc_versions[nvcc]
+        _nvcc_versions[key] = (full, full.split(".")[0] if m else None)
+    return _nvcc_versions[key]
 
 
 def _toolkit_major():
@@ -634,17 +642,21 @@ def _build_one(src_name, out_file):
     # interrupted build must never leave a truncated file where `ensure` (or a
     # wheel's manifest) will find and load it, and two processes building the
     # same kernel must not write the same path
-    tmp = f"{out_file}.{os.getpid()}.tmp"
-    cmd = _compiler_flags() + ['-o', tmp, src_name]
-    r = subprocess.run(cmd, capture_output=True, text=True, cwd=SCRIPT_DIR)
-    if r.returncode != 0:
-        print(f"\n  nvcc failed on {src_name}:\n{r.stderr[-2000:]}",
-              file=sys.stderr)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(out_file) or ".",
+                               prefix="tmp", suffix=".tmp")
+    os.close(fd)                        # nvcc writes the path itself
+    try:
+        cmd = _compiler_flags() + ['-o', tmp, src_name]
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=SCRIPT_DIR)
+        if r.returncode != 0:
+            print(f"\n  nvcc failed on {src_name}:\n{r.stderr[-2000:]}",
+                  file=sys.stderr)
+            return False
+        os.replace(tmp, out_file)
+        return True
+    finally:
         if os.path.exists(tmp):
             os.remove(tmp)
-        return False
-    os.replace(tmp, out_file)
-    return True
 
 
 # ── public API ──────────────────────────────────────────────────
@@ -731,7 +743,7 @@ def shipped_manifest():
             data = json.load(fh)
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("schema") != 1:
+    if not isinstance(data, dict) or data.get("schema") != MANIFEST_SCHEMA:
         return None
     return data
 
@@ -759,9 +771,7 @@ def _ptx_covers(ptx, sm):
     ``sm_120`` alone must NOT be accepted on an ``sm_86`` box.  ``True`` is a
     wheel from before the list form and is trusted (its lowest PTX was 7.5).
     """
-    if ptx is True:
-        return True
-    if not ptx:
+    if not isinstance(ptx, (list, tuple)) or not ptx:
         return False
     target = _arch_num(sm)
     if target is None:
@@ -869,7 +879,7 @@ def _cudart_available(major):
     return find_cudart(major) is not None
 
 
-_cudart_loaded = None            # the path this process registered, once
+_cudart_loaded = {}              # major -> the path this process registered
 _pin_warned = False
 
 
@@ -885,7 +895,7 @@ def _preload_cudart(major):
     Idempotent; a failure is left to the kernel's own ``dlopen``.
     """
     global _cudart_loaded
-    if _cudart_loaded is not None:
+    if major in _cudart_loaded:
         return True
     if not major:
         return False
@@ -897,7 +907,7 @@ def _preload_cudart(major):
         ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
     except OSError:
         return False                    # present but not loadable
-    _cudart_loaded = path
+    _cudart_loaded[major] = path
     return True
 
 
@@ -914,11 +924,18 @@ def shipped_lib(lib_name, manifest=None):
     if not m or lib_name not in (m.get("libs") or ()):
         return None
     path = os.path.join(SCRIPT_DIR, lib_name)
+    rec = (m.get("files") or {}).get(lib_name) or {}
+    # schema 2 vouches for every library: size + sha256 (a 4-byte magic cannot
+    # tell a truncated copy from a whole one, measured)
+    if not rec.get("sha256"):
+        return None
     try:
         with open(path, "rb") as fh:
-            if fh.read(4) != b"\x7fELF":
-                return None             # absent, truncated or not a binary
+            blob = fh.read()
     except OSError:
+        return None
+    if (len(blob) != rec.get("size")
+            or hashlib.sha256(blob).hexdigest() != rec["sha256"]):
         return None
     if m.get("sources") != _sources_digest():
         return None                     # built from other sources
@@ -932,7 +949,13 @@ def shipped_lib(lib_name, manifest=None):
         # an explicit --arch is a BUILD TARGET: the binary must CONTAIN that
         # SASS — an sm_120-only cubin is not interchangeable with sm_86 (the
         # invariant _arch_signature exists for), and PTX is not a substitute
-        need = [s.strip() for s in requested.split(",") if s.strip()]
+        need = []
+        for part in requested.split(","):
+            part = part.strip()
+            if part.startswith("compute_"):
+                part = "sm_" + part.split("_", 1)[1]
+            if part:
+                need.append(part)
         if not all(sm in sass for sm in need):
             return None
     else:

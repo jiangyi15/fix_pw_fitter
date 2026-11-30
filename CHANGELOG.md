@@ -328,6 +328,17 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- Second review of the prebuilt-wheel work: `--out` may no longer be an
+  ANCESTOR of the checkout (one `--out ..` would have `rmtree`'d it), the
+  vendored `libcudart` is now covered by the RPATH check (its own `$ORIGIN` is
+  the one allowed entry), and the manifest is schema 2 with a sha256+size per
+  library, so a truncated copy is refused by CONTENT rather than by a 4-byte
+  magic.  The preload memo is keyed by CUDA major (a cu12 registration cannot
+  satisfy a cu13 kernel), `--arch compute_86` is accepted, the expected library
+  set comes from the sources (a `--keep` leftover cannot ship), a missing
+  `readelf` is an error rather than 'no RPATH', `TABPWA_ARCH` is honoured as
+  the diagnostics always claimed, and the release digest is parity-gated
+  against the consumer's.
 - The shipped-binary path is hardened where the first cut was wrong: a package
   carrying a manifest is never built into in place (a rebuild overwrote the
   wheel's own `.so`, and a failed one left it truncated for the manifest to

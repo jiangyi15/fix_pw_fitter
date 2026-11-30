@@ -100,22 +100,32 @@ def safe_out(path):
     """
     if not str(path).strip():
         raise ValueError("--out must not be empty")
-    out = os.path.abspath(path)
-    if out in ("/", os.path.abspath(os.getcwd())):
+    out = os.path.realpath(path)
+    if out in ("/", os.path.realpath(os.getcwd())):
         raise ValueError(f"--out {out!r} would delete the working directory")
-    src = os.path.join(REPO, "src")
-    if out == src or out.startswith(src + os.sep):
-        raise ValueError(f"--out {out!r} is inside the package sources")
+    if os.path.isfile(out):
+        raise ValueError(f"--out {out!r} is a file")
+    # src/ is off limits in BOTH directions (a build there would ship itself);
+    # the repo may not be CONTAINED (an ancestor would be rmtree'd), but an
+    # --out inside it is the normal case
+    src = os.path.realpath(os.path.join(REPO, "src"))
+    if (out == src or os.path.commonpath([out, src]) == out
+            or os.path.commonpath([out, src]) == src):
+        raise ValueError(f"--out {out!r} touches the package sources")
+    repo = os.path.realpath(REPO)
+    if out == repo or os.path.commonpath([out, repo]) == out:
+        raise ValueError(f"--out {out!r} would delete the checkout")
     return out
 
 
-def manifest_payload(*, cudart, sass, ptx, cuda=None, sources, libs):
+def manifest_payload(*, cudart, sass, ptx, cuda=None, sources, libs,
+                     files=None):
     """``ptx`` is the list of VIRTUAL archs (``compute_X``) the binaries carry:
     a ``compute_120`` image only JITs on CC >= 12.0, so the consumer must be
     able to check it (see ``tabpwa.cuda.build._ptx_covers``)."""
-    payload = {"schema": 1, "cudart": str(cudart), "sass": list(sass),
+    payload = {"schema": 2, "cudart": str(cudart), "sass": list(sass),
                "ptx": sorted(ptx or ()), "sources": sources,
-               "libs": sorted(libs)}
+               "libs": sorted(libs), "files": dict(files or {})}
     if cuda:
         payload["cuda"] = str(cuda)     # provenance: the toolkit it was built with
     return payload
@@ -151,8 +161,9 @@ _RPATH = re.compile(r"\((?:RPATH|RUNPATH)\)\s+Library (?:run)?[Rr]?path: "
                    r"\[([^\]]*)\]")
 
 
-def rpath_offenders(paths):
-    """``(path, rpath)`` for every binary with ANY RPATH/RUNPATH.
+def rpath_offenders(paths, allow=()):
+    """``(path, rpath)`` for every binary with an RPATH/RUNPATH entry not in
+    *allow*.
 
     The artifact carries none: an RPATH holds the BUILDER's paths, so it either
     breaks on another machine (conda's ``/home/.../envs/x/lib``, measured) or
@@ -160,8 +171,14 @@ def rpath_offenders(paths):
     the LOADER should not have to make — the bundled runtime is preloaded).
     """
     bad = []
+    env = dict(os.environ, LC_ALL="C")      # the wording is localised otherwise
     for p in paths:
-        r = subprocess.run(["readelf", "-d", p], capture_output=True, text=True)
+        try:
+            r = subprocess.run(["readelf", "-d", p], capture_output=True,
+                               text=True, env=env)
+        except FileNotFoundError:
+            raise RuntimeError("readelf not found — install binutils; the "
+                               "no-RPATH invariant cannot be verified") from None
         if r.returncode != 0:
             # a probe that did not answer is NOT "no RPATH" (same rule the GPU
             # probe applies to nvidia-smi)
@@ -170,7 +187,9 @@ def rpath_offenders(paths):
         for line in r.stdout.splitlines():
             m = _RPATH.search(line)
             if m:
-                bad.append((p, m.group(1)))
+                rest = [x for x in m.group(1).split(":") if x not in allow]
+                if rest:
+                    bad.append((p, ":".join(rest)))
     return bad
 
 
@@ -236,6 +255,9 @@ def build(args):
     supported = supported_archs(nvcc)
     archs = (default_archs(major, supported) if args.archs == "auto"
              else [a.strip() for a in args.archs.split(",") if a.strip()])
+    if not archs:
+        raise SystemExit(f"no requested arch is in {nvcc}'s list: "
+                         f"{', '.join(supported)}")
     check_archs(archs, supported, nvcc)
     B.set_arch(",".join(archs))
     B.set_tag("")
@@ -249,15 +271,17 @@ def build(args):
                         os.path.join(stage, src))
         sources[src] = os.path.join(stage, src)
 
-    libs = sorted(n for n in os.listdir(stage) if n.startswith("libcuda_")
-                  and n.endswith(".so"))
-    if not libs:
-        raise SystemExit("no libcuda_*.so was produced")
+    # the EXPECTED set (what the sources build), not whatever the stage holds:
+    # a --keep leftover from a renamed/deleted kernel must not ship
+    libs = sorted(B.lib_file_name(lib) for _src, lib in B.variants())
+    missing = [n for n in libs if not os.path.isfile(os.path.join(stage, n))]
+    if missing:
+        raise SystemExit(f"build did not produce: {missing}")
     for name in os.listdir(stage):
         path = os.path.join(stage, name)
-        if name.endswith(".hash") or name.endswith(".tmp"):
+        if name.endswith((".hash", ".tmp")):
             os.remove(path)                             # build bookkeeping
-        elif (name.startswith("libcuda_") and name.endswith(".so")
+        elif (name.startswith(("libcuda_", "tmp")) and name.endswith(".so")
               and name not in libs):
             os.remove(path)                             # a --keep leftover
 
@@ -275,9 +299,14 @@ def build(args):
                          f"carry it (dynamic cudart)")
     shutil.copyfile(os.path.realpath(found), os.path.join(stage, cudart_so))
 
-    # EVERY binary the wheel will ship, not just the ones just built
-    bad = rpath_offenders([os.path.join(stage, n) for n in os.listdir(stage)
-                           if n.endswith(".so")])
+    # EVERY binary the wheel will ship — including the vendored runtime, whose
+    # own $ORIGIN is how NVIDIA ships it (and is relocatable)
+    every = [os.path.join(stage, n) for n in os.listdir(stage)
+             if n.endswith(".so") or n.startswith("libcudart.so.")]
+    kernels = [p for p in every if os.path.basename(p).startswith("libcuda_")]
+    bad = (rpath_offenders(kernels)
+           + rpath_offenders([p for p in every if p not in kernels],
+                             allow={"$ORIGIN"}))
     if bad:
         raise SystemExit(
             "RPATH in the build (the wheel ships none): "
@@ -285,9 +314,14 @@ def build(args):
             + " — a conda gcc adds its own; build with --ccbin /usr/bin/g++, "
               "or strip it with patchelf --remove-rpath")
 
+    files = {}
+    for name in libs:
+        blob = open(os.path.join(stage, name), "rb").read()
+        files[name] = {"sha256": hashlib.sha256(blob).hexdigest(),
+                       "size": len(blob)}
     payload = manifest_payload(
         cudart=major, sass=archs, ptx=archs,   # code=[sm, compute_sm] per arch
-        cuda=full, sources=_sources_digest(sources), libs=libs)
+        cuda=full, sources=_sources_digest(sources), libs=libs, files=files)
     import json
     with open(os.path.join(stage, MANIFEST), "w") as fh:
         json.dump(payload, fh, indent=1, sort_keys=True)

@@ -83,4 +83,10 @@ def build_dir(package_dir, *, shipped=False):
     else:
         parent = os.path.dirname(os.path.abspath(package_dir))
         root = os.path.join(cache_root(), install_key(parent))
-    return os.path.join(root, family(package_dir))
+    result = os.path.join(root, family(package_dir))
+    if shipped and os.path.realpath(result) == os.path.realpath(package_dir):
+        # an explicit pin back at the package would defeat the rule above
+        parent = os.path.dirname(os.path.abspath(package_dir))
+        result = os.path.join(cache_root(), install_key(parent),
+                              family(package_dir))
+    return result

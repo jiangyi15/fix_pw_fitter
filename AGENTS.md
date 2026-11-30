@@ -528,9 +528,10 @@ library; `tests/test_packaging.py` pins that).  A split `tabpwa-cuda-cu12` /
 files, the matching `libcudart.so.<major>` (dynamic cudart, the user's choice)
 and a manifest beside them::
 
-    {"schema": 1, "cudart": "12", "sass": ["sm_70", ...],
+    {"schema": 2, "cudart": "12", "cuda": "12.9", "sass": ["sm_70", ...],
      "ptx": ["sm_70", ...], "sources": "<sha256 over kernels_*.cu>",
-     "libs": ["libcuda_*.so", ...]}
+     "libs": ["libcuda_*.so", ...],
+     "files": {"libcuda_x.so": {"sha256": "…", "size": 123456}}}
 
 The BUILD KEY cannot validate a shipped binary (it names the BUILDER's nvcc),
 so the manifest is its own provenance record and `ensure` resolves in THREE
@@ -543,19 +544,22 @@ must be refused on `sm_86`, which a boolean could not express — that is what a
 per-SM wheel would need).  `is_current` checks the LOCAL build first
 and then the shipped set (the same order `ensure` resolves), so `--list` is
 truthful on a wheel install; with neither a shipped binary nor `nvcc`, `ensure`
-says so on stderr before returning None.  Three more rules, each the fix of a
+says so on stderr before returning None.  Four more rules, each the fix of a
 measured failure:
 
 * a package carrying a manifest is **never built into in place** — the cache is
   used, because a rebuild would overwrite the wheel's own `.so` and a FAILED one
   would truncate it while the manifest still pointed at the file (the compile
-  itself is atomic: a private temp name, `os.replace` on success);
+  itself is atomic: a private temp name, `os.replace` on success).  An explicit
+  `TABPWA_BUILD_DIR` aimed back at the package falls back to the cache too;
 * an explicit `--arch` is a BUILD TARGET: the shipped set must contain that
   **SASS** (PTX is not a substitute), or the binary is refused — the same
   invariant `_arch_signature` protects for local builds;
-* a manifest entry is accepted only if the file is an ELF (`\x7fELF`, so an
-  interrupted copy is refused) and its runtime actually LOADS (a present but
-  unloadable `libcudart` is refused here, not left to a cffi error per kernel).
+* a manifest entry is accepted only if the file matches its recorded **size and
+  sha256** (a 4-byte magic cannot tell a truncated copy from a whole one —
+  measured) and its runtime actually LOADS (a present but unloadable
+  `libcudart` is refused here, not left to a cffi error per kernel).  The
+  preload memo is per MAJOR: a cu12 registration cannot satisfy a cu13 kernel.
 * the source digest is recomputed per call (2.5 ms over the 40 sources), so an
   edited kernel invalidates a shipped set instead of being frozen at import.
 
@@ -565,8 +569,10 @@ wheels): it checks the toolkit really is the requested major, stages
 (cu12 only), T4 `sm_75`, A100 `sm_80`, RTX `sm_86/89`, H100 `sm_90`, B100
 `sm_100`, Blackwell `sm_120/121`; cu13 cannot emit `sm_70`, and 12.8 is the
 first with `sm_120` — with `TABPWA_CUDA_PTX=1`, and
-REFUSES **any** RPATH/RUNPATH — the artifact must carry neither the builder's
-paths (`/home/.../envs/x/lib`, measured) nor a pinned loader decision.  It
+REFUSES any RPATH/RUNPATH on the KERNELS — the artifact must carry neither the
+builder's paths (`/home/.../envs/x/lib`, measured) nor a pinned loader
+decision.  The one allowed entry is the VENDORED `libcudart`, which NVIDIA ships
+with `$ORIGIN` (measured; relocatable), and it is checked too.  It
 builds with `-ccbin /usr/bin/g++` because a conda gcc injects that absolute
 RPATH, and the runtime is chosen by a SEARCH PATH and then **PRELOADED** by
 `ensure` (`ctypes.CDLL(path, RTLD_GLOBAL)`) before the first kernel `dlopen`,
