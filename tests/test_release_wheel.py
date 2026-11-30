@@ -126,11 +126,12 @@ def test_only_origin_is_allowed(tmp_path):
             # the VENDORED runtime is the one exception: NVIDIA ships it with
             # $ORIGIN, which is relocatable (measured)
             assert W.rpath_offenders([str(lib)], allow={"$ORIGIN"}) == []
-            if shutil.which("patchelf"):
-                subprocess.run(["patchelf", "--set-rpath", "$ORIGIN:",
-                                str(lib)], check=True)
-                assert W.rpath_entries(str(lib)) == ["$ORIGIN", ""]
-                assert W.rpath_entries(str(lib)) != ["$ORIGIN"]
+            if not shutil.which("patchelf"):
+                pytest.skip("needs patchelf for the empty-entry case")
+            subprocess.run(["patchelf", "--set-rpath", "$ORIGIN:",
+                            str(lib)], check=True)
+            assert W.rpath_entries(str(lib)) == ["$ORIGIN", ""]
+            assert W.rpath_entries(str(lib)) != ["$ORIGIN"]
 
 def test_an_unreadable_binary_is_an_error_not_an_absence(tmp_path):
     """A probe that did not answer is not "no RPATH" (the GPU probe's rule)."""
@@ -173,7 +174,7 @@ def test_the_manifest_records_the_toolkit():
                            files={"libcuda_x.so": {"sha256": "0" * 64,
                                                    "size": 4}})
     assert p["cuda"] == "13.4" and p["ptx"] == ["sm_120"]
-    assert p["schema"] == 2 and p["files"]["libcuda_x.so"]["size"] == 4
+    assert p["schema"] == 3 and p["files"]["libcuda_x.so"]["size"] == 4
 
 
 def test_the_release_digest_matches_the_consumer(tmp_path):

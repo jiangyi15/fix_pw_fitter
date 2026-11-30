@@ -30,6 +30,7 @@ Nothing here is imported by the package; the manifest is what ``ensure`` reads.
 """
 import argparse
 import hashlib
+import ctypes
 import os
 import re
 import shutil
@@ -128,7 +129,7 @@ def manifest_payload(*, cudart, sass, ptx, cuda=None, sources, libs,
     able to check it — see ``tabpwa.cuda.build._ptx_covers``).  ``runtime`` is
     the bundled ``libcudart`` NAME (it is in ``files`` too) and ``rpath`` the
     entry the kernels must carry."""
-    payload = {"schema": 2, "cudart": str(cudart), "sass": list(sass),
+    payload = {"schema": 3, "cudart": str(cudart), "sass": list(sass),
                "ptx": sorted(ptx or ()), "sources": sources,
                "libs": sorted(libs), "files": dict(files or {}),
                "runtime": runtime or "libcudart.so.%s" % cudart,
@@ -343,12 +344,20 @@ def build(args):
         extra = [e for e in rpath_entries(path) if e != "$ORIGIN"]
         if extra:
             wrong.append((path, extra))
-    bad = wrong
-    if bad:
+    if wrong:
         raise SystemExit(
             "RPATH is wrong (a kernel must carry exactly $ORIGIN, the vendored "
             "runtime at most $ORIGIN): "
-            + "; ".join(f"{os.path.basename(p)} -> {r}" for p, r in bad[:3]))
+            + "; ".join(f"{os.path.basename(p)} -> {r}" for p, r in wrong[:3]))
+    # readelf cannot see a binary patchelf damaged while rewriting .dynamic, so
+    # LOAD each kernel: $ORIGIN finds the runtime, and neither needs a driver
+    # (cudart opens libcuda lazily, measured)
+    for path in kernels:
+        try:
+            ctypes.CDLL(path)
+        except OSError as exc:
+            raise SystemExit(f"{os.path.basename(path)} does not load after "
+                             f"patchelf: {exc}") from None
 
     files = {}
     for name in libs + [cudart_so]:

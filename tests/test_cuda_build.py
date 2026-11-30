@@ -374,7 +374,8 @@ BLOB = b"\x7fELF\x02\x01\x01" + b"\0" * 8
 
 def _shipped(tmp_path, monkeypatch, *, libs=("libcuda_x.so",),
              sass=("sm_120",), ptx=("sm_120",), cudart="13", sources=DIGEST,
-             caps=("12.0",), write_lib=True):
+             caps=("12.0",), write_lib=True, rpath=("$ORIGIN",),
+             runtime_record=True, runtime=None):
     ptx = () if ptx is False else ptx
     """A fake wheel: a lib, its cudart and a manifest, with SCRIPT_DIR -> tmp."""
     import hashlib
@@ -386,12 +387,14 @@ def _shipped(tmp_path, monkeypatch, *, libs=("libcuda_x.so",),
                               "size": len(BLOB)}}
     if cudart == "13":                  # cudart="99" models an incomplete wheel
         (tmp_path / "libcudart.so.13").write_bytes(BLOB)
-        files["libcudart.so.13"] = {"sha256": hashlib.sha256(BLOB).hexdigest(),
-                                    "size": len(BLOB)}
+        if runtime_record:
+            files["libcudart.so.13"] = {
+                "sha256": hashlib.sha256(BLOB).hexdigest(), "size": len(BLOB)}
     (tmp_path / B.MANIFEST_NAME).write_text(json.dumps({
-        "schema": 2, "cudart": cudart, "sass": list(sass), "ptx": list(ptx),
+        "schema": 3, "cudart": cudart, "sass": list(sass), "ptx": list(ptx),
         "sources": sources, "libs": list(libs),
-        "runtime": "libcudart.so.%s" % cudart, "rpath": ["$ORIGIN"],
+        "runtime": runtime or "libcudart.so.%s" % cudart,
+        "rpath": list(rpath) if rpath is not None else [],
         "files": files}))
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: DIGEST)
@@ -473,7 +476,16 @@ def test_a_shipped_binary_needs_its_bundled_runtime(tmp_path, monkeypatch):
     assert B.shipped_lib("libcuda_x.so") is None
 
 
-
+def test_a_manifest_without_the_rpath_or_runtime_record_is_refused(
+        tmp_path, monkeypatch):
+    """Both are part of schema 3: a wheel built without the patchelf step, or
+    without vouching for its runtime, must not be trusted."""
+    _shipped(tmp_path, monkeypatch, rpath=None)
+    assert B.shipped_lib("libcuda_x.so") is None
+    _shipped(tmp_path, monkeypatch, runtime_record=False)
+    assert B.shipped_lib("libcuda_x.so") is None
+    _shipped(tmp_path, monkeypatch, runtime="libcudart.so.12")   # disagrees
+    assert B.shipped_lib("libcuda_x.so") is None
 
 
 def test_a_shipped_binary_needs_a_runtime_that_actually_loads(
@@ -505,6 +517,22 @@ def test_a_shipped_binary_needs_a_runtime_that_actually_loads(
     assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
 
 
+def test_sm_and_compute_spellings_are_one_build_key(monkeypatch):
+    """`compute_86`/`86` and `sm_86` name one target, so they must not trigger a
+    gratuitous rebuild (the build key stores the arch signature)."""
+    if B.find_nvcc() is None:
+        pytest.skip("no nvcc")
+    tag = B.resolve_tag()
+    keys = []
+    try:
+        for spelling in ("sm_86", "compute_86", "86"):
+            B.set_arch(spelling)
+            keys.append(B._build_key("kernels_v2.cu", tag, B.find_nvcc()))
+    finally:
+        B.set_arch(None)
+    assert len(set(keys)) == 1, [B._arch_signature() for _ in keys]
+
+
 def test_a_shipped_binary_cannot_outlive_its_sources(tmp_path, monkeypatch):
     _shipped(tmp_path, monkeypatch, sources="another-digest")
     assert B.shipped_lib("libcuda_x.so") is None
@@ -530,18 +558,6 @@ def test_is_current_sees_a_shipped_binary(tmp_path, monkeypatch):
     assert B.is_current("kernels_x.cu", "libcuda_x.so") is True
     _shipped(tmp_path, monkeypatch, sources="another-digest")
     assert B.is_current("kernels_x.cu", "libcuda_x.so") is False
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_without_a_binary_or_nvcc_the_failure_names_the_wheel(
@@ -586,8 +602,6 @@ def test_the_compile_uses_a_relative_source_path(monkeypatch):
 # ── the release mechanism end to end (no nvcc needed) ──────────────
 
 
-
-
 def test_a_manifest_package_builds_outside_itself(tmp_path, monkeypatch):
     """The `shipped=` wiring, not just the function: a package that carries a
     manifest resolves BUILD_DIR outside itself (a rebuild must not overwrite
@@ -598,7 +612,7 @@ def test_a_manifest_package_builds_outside_itself(tmp_path, monkeypatch):
     pkg = tmp_path / "site" / "tabpwa" / "cuda"
     pkg.mkdir(parents=True)
     shutil.copy(B.__file__, pkg / "build.py")
-    (pkg / B.MANIFEST_NAME).write_text('{"schema": 2}')
+    (pkg / B.MANIFEST_NAME).write_text('{"schema": 3}')
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.delenv("TABPWA_BUILD_DIR", raising=False)
     spec = importlib.util.spec_from_file_location("cudabuild_x", pkg / "build.py")
@@ -645,15 +659,13 @@ def test_a_local_build_wins_over_a_shipped_one(tmp_path, monkeypatch):
     assert B.ensure("kernels_x.cu", "libcuda_x.so") == str(local)
 
 
-
-
-
 # ── the wheel's runtime mechanism end to end (no nvcc) ─────────────
 
 def test_origin_resolves_the_bundled_runtime_from_any_cwd(tmp_path):
     """A stub with RPATH ``$ORIGIN`` and its runtime beside it loads from ANY
     working directory, with no preload and no LD_LIBRARY_PATH — the mechanism the
-    wheel relies on (an EMPTY rpath would search the cwd instead, measured)."""
+    wheel relies on (an EMPTY ENTRY such as `$ORIGIN:` would search the cwd
+    instead, measured)."""
     import ctypes.util
     import shutil
 

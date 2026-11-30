@@ -51,7 +51,7 @@ KEY_SCHEMA = "tabpwa-kernel-v2"        # bump to invalidate every cache
 #: the PTX archs as a LIST and a sha256+size per library (schema 1 had a boolean
 #: and no integrity data; nothing was published under it).
 MANIFEST_NAME = ".tabpwa_built.json"
-MANIFEST_SCHEMA = 2
+MANIFEST_SCHEMA = 3
 
 # Where the binaries AND their ``.hash`` companions go — one directory.
 # ``TABPWA_BUILD_DIR`` is the ROOT (``<root>/cuda``); otherwise the PACKAGE
@@ -94,6 +94,8 @@ def _normalise_arch(arch):
         part = part.strip()
         if part.startswith("compute_"):
             part = "sm_" + part.split("_", 1)[1]
+        elif part.isdigit():
+            part = "sm_" + part          # "86" means sm_86 too
         if part:
             out.append(part)
     return ",".join(out)
@@ -549,9 +551,6 @@ def _nvcc_version(nvcc):
     return _nvcc_versions[key]
 
 
-
-
-
 def _build_key(src_name, tag, nvcc):
     """Digest of everything the binary depends on."""
     h = hashlib.sha256()
@@ -708,14 +707,14 @@ def ensure(src_name, lib_name, force=False):
             return shipped
 
     if nvcc is None:
-        print(f"tabpwa CUDA: {lib_file_name(lib_name, tag)} is neither built "
-              f"nor shipped for this box, and no nvcc was found — install the "
-              f"matching tabpwa-cuda wheel (cu12/cu13) or a CUDA toolkit",
+        print(f"tabpwa CUDA: {lib_file_name(lib_name, tag)} has no usable "
+              f"built or shipped binary here, and no nvcc was found — install "
+              f"the matching tabpwa-cuda wheel (cu12/cu13), or a CUDA toolkit",
               file=sys.stderr)
         return None
 
     print(f"tabpwa CUDA: rebuilding {os.path.basename(lib_path)} "
-          f"({src_name} changed)")
+          f"(no matching build)")
     os.makedirs(BUILD_DIR, exist_ok=True)   # a cache dir may not exist yet
     if _build_one(src_name, lib_path):
         open(hash_path, 'w').write(_build_key(src_name, tag, nvcc))
@@ -746,19 +745,31 @@ def _sources_digest():
     return h.hexdigest()
 
 
+_digest_ok = {}
+
+
 def _blob_ok(path, rec):
     """Does *path* match its recorded size + sha256?  False when it cannot be
     read or the manifest does not vouch for it (a 4-byte magic cannot tell a
-    truncated copy from a whole one, measured)."""
+    truncated copy from a whole one, measured).  A 40-kernel ``--list`` would
+    otherwise re-hash ~20 MB; the key covers a replaced file."""
     if not rec.get("sha256"):
         return False
     try:
-        with open(path, "rb") as fh:
-            blob = fh.read()
+        st = os.stat(path)
     except OSError:
         return False
-    return (len(blob) == rec.get("size")
-            and hashlib.sha256(blob).hexdigest() == rec["sha256"])
+    if st.st_size != rec.get("size"):
+        return False
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key not in _digest_ok:
+        try:
+            with open(path, "rb") as fh:
+                blob = fh.read()
+        except OSError:
+            return False
+        _digest_ok[key] = hashlib.sha256(blob).hexdigest() == rec["sha256"]
+    return _digest_ok[key]
 
 
 _runtime_ok = {}
@@ -826,27 +837,6 @@ def _ptx_covers(ptx, sm):
     return False
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def shipped_lib(lib_name, manifest=None):
     """The shipped binary for *lib_name* IF it can run on this box, else None.
 
@@ -867,8 +857,11 @@ def shipped_lib(lib_name, manifest=None):
         return None                     # built from other sources
     if list(m.get("rpath") or ()) != ["$ORIGIN"]:
         return None                     # built without the $ORIGIN step
-    runtime = os.path.join(SCRIPT_DIR, m.get("runtime") or
-                           "libcudart.so.%s" % m.get("cudart"))
+    expected = "libcudart.so.%s" % m.get("cudart")
+    runtime_name = m.get("runtime") or expected
+    if runtime_name != expected:
+        return None                     # the manifest disagrees with itself
+    runtime = os.path.join(SCRIPT_DIR, runtime_name)
     rt_rec = (m.get("files") or {}).get(os.path.basename(runtime)) or {}
     if not _blob_ok(runtime, rt_rec):
         return None                     # absent, or not the file it vouches for
@@ -898,7 +891,13 @@ def shipped_lib(lib_name, manifest=None):
                 return None
         elif not ptx:
             return None                 # cannot verify the arch, no fallback
-    return os.path.realpath(path)       # $ORIGIN is the name given to dlopen
+    # `$ORIGIN` expands from the name GIVEN to dlopen, so return a spelling
+    # whose own directory holds the runtime (a directory symlink makes both
+    # work; a file-level symlink farm makes only one of them work)
+    for cand in (path, os.path.realpath(path)):
+        if os.path.isfile(os.path.join(os.path.dirname(cand), runtime_name)):
+            return cand
+    return None
 
 
 def is_current(src_name, lib_name=None):
@@ -906,8 +905,9 @@ def is_current(src_name, lib_name=None):
 
     A LOCAL build whose key matches comes first (it is native, exactly as
     :func:`ensure` resolves), then a binary shipped beside the sources that this
-    box can run (:func:`shipped_lib`).  The check :func:`build` uses to skip a
-    kernel without compiling it.
+    box can run (:func:`shipped_lib`, which PROBE-LOADS the bundled runtime once
+    per process — safe without a driver, but a side effect of asking).  The
+    check :func:`build` uses to skip a kernel without compiling it.
     """
     if lib_name is None:
         lib_name = "libcuda_" + os.path.splitext(src_name)[0] + ".so"

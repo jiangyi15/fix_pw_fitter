@@ -334,7 +334,7 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 - Second review of the prebuilt-wheel work: `--out` may no longer be an
   ANCESTOR of the checkout (one `--out ..` would have `rmtree`'d it), the
   vendored `libcudart` is now covered by the RPATH check (its own `$ORIGIN` is
-  the one allowed entry), and the manifest is schema 2 with a sha256+size per
+  the one allowed entry), and the manifest is schema 3 with a sha256+size per
   library, so a truncated copy is refused by CONTENT rather than by a 4-byte
   magic.  `--arch compute_86` is accepted, the expected library
   set comes from the sources (a `--keep` leftover cannot ship), a missing
