@@ -23,6 +23,7 @@ what keeps "which suites sweep this backend" from depending on import order.
 """
 from tabpwa.backends.core import register_backend
 from tabpwa.cuda import _flat_pwa_gen_ampcache as _k
+from tabpwa.cuda.cost_flat_pwa_gen import ampcache as ampcache_cost_model
 
 
 @register_backend("cuda_flat_pwa_gen_ampcache", model="pwa_gen",
@@ -31,3 +32,7 @@ class CUDAFlatPwaGenAmpCacheRegistered(_k.CUDAFlatPwaGenAmpCacheBackend):
     """Registered alias of the wrapper in
     ``tabpwa.cuda._flat_pwa_gen_ampcache``.  The ONLY place the
     ``coeff_pinned`` tag is declared."""
+
+    #: one linear contraction per iteration: arithmetic and bytes are the
+    #: same quantity (8 B per step), so the binding roof is a device fact
+    cost_model = staticmethod(ampcache_cost_model)
