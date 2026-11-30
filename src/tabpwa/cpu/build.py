@@ -10,12 +10,21 @@ Compiles kernels_cpu_v3.c → libcpu_kernels_v3.so via gcc (-march=native
 from ONE source — the ``TABPWA_LIB_TAG`` environment variable (or
 :func:`set_tag`); unset means the empty tag and the plain library name.
 Each tag gets its own library and hash file, and the hash covers source
-+ tag + gcc version, so a shared disk never runs another machine's
-binary.
++ tag + gcc version + the resolved `-march=native` target, so a shared
+disk never runs another machine's binary.
 """
-import os, hashlib, subprocess, sys, glob
+import os, hashlib, platform, subprocess, sys, glob, tempfile
+
+from tabpwa._builddirs import build_dir
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# Binaries and their companions in ONE directory: an env pin of the build
+# ROOT (``TABPWA_BUILD_DIR`` -> ``<root>/cpu``), else the package dir when it
+# is writable, else a per-install cache laid out like the package
+# (``<cache>/<install>/cpu``).  A wheel under site-packages is usually
+# read-only.  See :mod:`tabpwa._builddirs`.
+BUILD_DIR = build_dir(SCRIPT_DIR)
 
 # Auto-discover all kernel source files: kernels_*.c → libcpu_kernels_*.so
 VARIANTS = []
@@ -32,7 +41,42 @@ def _src_hash(src_name):
 
 
 def _hash_path(src_name):
-    return os.path.join(SCRIPT_DIR, src_name + ".hash")
+    return os.path.join(BUILD_DIR, src_name + ".hash")
+
+
+_machine = None
+
+
+def _machine_signature():
+    """What ``-march=native`` RESOLVES TO here (part of the build key).
+
+    The binaries are machine-specific and the cache may live on a SHARED home
+    (a read-only install on a cluster), so a key over the source and the
+    compiler alone would accept node A's binary on node B.  ``gcc -march=native
+    -Q --help=target`` prints the resolved target options — the decision this
+    cache stands for — and is stable for a given CPU + gcc (measured: 6 ms,
+    byte-identical across runs), unlike the raw CPUID flag list, which churns
+    with any kernel/microcode bit.
+    """
+    global _machine
+    if _machine is None:
+        gcc = detect_gcc()
+        resolved = ""
+        if gcc:
+            r = subprocess.run([gcc, "-march=native", "-Q", "--help=target"],
+                               capture_output=True, text=True)
+            if r.returncode == 0:
+                resolved = hashlib.sha256(r.stdout.encode()).hexdigest()
+        _machine = "|".join([platform.machine() or "?", resolved])
+    return _machine
+
+
+def _build_key(src_name, tag, gcc_version):
+    """Source + tag + compiler + MACHINE (the binaries are ``-native``)."""
+    return hashlib.sha256(
+        open(os.path.join(SCRIPT_DIR, src_name), 'rb').read()
+        + (tag or "").encode() + gcc_version.encode()
+        + _machine_signature().encode()).hexdigest()
 
 
 _override_tag = None
@@ -76,7 +120,8 @@ def _build_one(src_name, lib_name):
         return False
 
     src_file = os.path.join(SCRIPT_DIR, src_name)
-    out_file = os.path.join(SCRIPT_DIR, lib_name)
+    out_file = os.path.join(BUILD_DIR, lib_name)
+    os.makedirs(BUILD_DIR, exist_ok=True)
 
     # Base flags
     base = [
@@ -86,7 +131,8 @@ def _build_one(src_name, lib_name):
     ]
 
     # Probe: try with -lmvec (GNU math vector library for auto-vectorized cos/sin)
-    probe_out = os.path.join(SCRIPT_DIR, '_probe_cpu.so')
+    fd, probe_out = tempfile.mkstemp(dir=BUILD_DIR, suffix='_probe_cpu.so')
+    os.close(fd)                    # gcc writes the path itself
     probe_cmd = base + ['-lm', '-lmvec', '_probe_cpu.so']
     # Use a simple test
     r = subprocess.run(
@@ -115,15 +161,12 @@ def ensure(src_name, lib_name):
     the full path of the ready shared library, or None on failure.
     """
     tag = resolve_tag()
-    lib_path = os.path.join(SCRIPT_DIR, lib_file_name(lib_name, tag))
+    lib_path = os.path.join(BUILD_DIR, lib_file_name(lib_name, tag))
     hash_path = _hash_path(src_name + (f".{tag}" if tag else ""))
     gcc = detect_gcc()
-    import subprocess as _sp
-    ver = (_sp.run([gcc, '--version'], capture_output=True, text=True).stdout
-           if gcc else "nogcc")
-    current = hashlib.sha256(
-        open(os.path.join(SCRIPT_DIR, src_name), 'rb').read()
-        + (tag or "").encode() + ver.encode()).hexdigest()
+    ver = (subprocess.run([gcc, '--version'], capture_output=True,
+                          text=True).stdout if gcc else "nogcc")
+    current = _build_key(src_name, tag, ver)
 
     if os.path.exists(lib_path) and os.path.exists(hash_path):
         stored = open(hash_path).read().strip()
@@ -134,6 +177,7 @@ def ensure(src_name, lib_name):
           f"({src_name} changed)")
     ok = _build_one(src_name, os.path.basename(lib_path))
     if ok:
+        os.makedirs(BUILD_DIR, exist_ok=True)
         open(hash_path, 'w').write(current)
         return lib_path
     return None

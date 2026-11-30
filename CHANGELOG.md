@@ -201,6 +201,11 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- `TABPWA_HASH_DIR` is replaced by `TABPWA_BUILD_DIR`, ONE root for both the
+  kernel binaries and their `.hash` companions (the family keeps its package
+  subdirectory: `<root>/cuda`, `<root>/cpu`).  The old variable moved only the
+  bookkeeping, and the read-only install it existed for is now handled
+  automatically.
 - The concrete CUDA and CPU backend modules moved beside their kernels:
   `tabpwa.cuda` (`cuda.backends` for the v2/v3/v4/v5/polarised classes, one
   `flat_*_backend` per flat kernel) and `tabpwa.cpu` (`cpu.backends`,
@@ -305,6 +310,15 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- Kernel builds no longer need a writable PACKAGE directory: with no
+  `TABPWA_BUILD_DIR`, the `.so` and its `.hash` go to the package dir when it
+  is writable (unchanged for a checkout) and otherwise to
+  `$XDG_CACHE_HOME/tabpwa/<install-key>/<family>` (cuda and cpu share one
+  bucket).  A wheel under site-packages used to fail on the hash write with
+  `PermissionError`.  The CPU key now also covers the machine (`-march=native`
+  binaries are not portable and the cache may be a shared home), and the
+  compiler probes use unique names.  The AppImage drops its `/tmp` pin and
+  builds with `force=True`.
 - `Fitter.set_data` / `set_phsp` now validate their columns and are
   transactional.  `weight`/`bkg` accept a scalar (expanded per event) or a
   `(n,)` array; any other length raises a named `ValueError` instead of a bare

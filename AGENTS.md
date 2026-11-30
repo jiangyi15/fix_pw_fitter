@@ -558,8 +558,23 @@ Selection is `fnmatch` on the source name, the stem and both library names; a
 four kernels), so no wildcards are needed for the common case.  An empty
 selection means *everything*, and a pattern that matches nothing is a **hard
 error** with the available list — a typo must not look like a successful
-no-op.  `TABPWA_HASH_DIR` relocates the `.hash` bookkeeping for a read-only
-source tree (the binaries still land next to the sources).
+no-op.  **Where a build writes** is resolved once (`tabpwa/_builddirs.py`)
+into ONE directory holding both the `.so` and its `.hash`, laid out like the
+package: `TABPWA_BUILD_DIR` is the ROOT (`<root>/cuda`, `<root>/cpu`) and one
+variable moves everything (there is no separate hash dir); otherwise the
+PACKAGE directory when it is writable (a checkout — unchanged behaviour),
+otherwise `$XDG_CACHE_HOME/tabpwa/<install-key>/{cuda,cpu}` (`~/.cache`; the
+key is a digest of the package path, so two checkouts never collide).
+Writability is probed by CREATING a temporary file, not `os.access` (which
+lies under root and on some network filesystems), and the compiler probes
+use unique names so two processes in one root cannot fail each other's.
+One root is ONE tree: two installs pointed at the same `TABPWA_BUILD_DIR`
+write the same file names, so the key protects the binary/hash PAIR, not
+the path.  This is what lets a wheel under site-packages — always read-only
+in the split `tabpwa-cuda` case — build its kernels on first use;
+`TABPWA_HASH_DIR` is gone, since the cache fallback makes it unnecessary.
+The CPU key also covers the MACHINE (`-march=native`, and the cache may be
+a shared home).
 
 Auto-detection priority:
 1. `nvidia-smi` → exact `-arch=sm_XY` for the installed GPU

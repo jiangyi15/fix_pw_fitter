@@ -34,17 +34,22 @@ GPU (auto-detected arch flags), and each binary's companion hash file
 covers source + tag + nvcc version + schema, so a different
 toolchain under the same tag simply rebuilds.
 """
-import os, re, fnmatch, hashlib, subprocess, sys, glob
+import os, re, fnmatch, hashlib, subprocess, sys, glob, tempfile
+
+from tabpwa._builddirs import build_dir
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 KEY_SCHEMA = "tabpwa-kernel-v2"        # bump to invalidate every cache
 
-# Where the ``.hash`` companions go.  Default: next to the sources.  Set
-# ``TABPWA_HASH_DIR`` when the source tree is not writable (a read-only or
-# packaged install) — the binaries still land next to the sources, only the
-# bookkeeping moves.  Not shared across machines: the key already covers the
-# nvcc identity, but a hash is cheap to lose and expensive to get wrong.
-HASH_DIR = (os.environ.get("TABPWA_HASH_DIR") or SCRIPT_DIR)
+# Where the binaries AND their ``.hash`` companions go — one directory.
+# ``TABPWA_BUILD_DIR`` is the ROOT (``<root>/cuda``); otherwise the PACKAGE
+# directory when it is writable (a checkout: unchanged), else a per-install
+# cache root laid out like the package (``<cache>/<install>/cuda``) — a
+# wheel under site-packages is usually read-only, and a split family
+# (``pip install tabpwa-cuda``) always is.  Not shared across machines: the
+# key covers the nvcc identity, so a hash is cheap to lose and expensive to
+# get wrong.  See ``tabpwa._builddirs``.
+BUILD_DIR = build_dir(SCRIPT_DIR)
 
 
 def _discover():
@@ -401,8 +406,8 @@ def _hash_path(src_name, tag=None):
     if tag is None:
         tag = resolve_tag()
     if tag:
-        return os.path.join(HASH_DIR, f"{src_name}.{tag}.hash")
-    return os.path.join(HASH_DIR, src_name + ".hash")
+        return os.path.join(BUILD_DIR, f"{src_name}.{tag}.hash")
+    return os.path.join(BUILD_DIR, src_name + ".hash")
 
 
 def _target_sms():
@@ -566,11 +571,13 @@ def _compiler_flags():
     base = [nvcc, '-shared', '-Xcompiler', '-fPIC', '-lcudart', '-lm', '-O2']
     base.extend(_arch_flags(nvcc))
     base.extend(_extra_flags())
-    probe_file = os.path.join(HASH_DIR, '_probe.so')
-    os.makedirs(HASH_DIR, exist_ok=True)
+    os.makedirs(BUILD_DIR, exist_ok=True)
     # any real source works as a probe; which one is irrelevant, the flags
-    # are a property of the toolchain
+    # are a property of the toolchain.  Resolve it BEFORE creating the
+    # temp file, so an install with no .cu leaves nothing behind.
     probe_src = os.path.join(SCRIPT_DIR, VARIANTS[0][0])
+    fd, probe_file = tempfile.mkstemp(dir=BUILD_DIR, suffix='_probe.so')
+    os.close(fd)                    # nvcc writes the path itself
     try:
         _flags_cache = base + detect_gcc_compat(base, probe_file, probe_src)
         _flags_key = key
@@ -610,7 +617,7 @@ def ensure(src_name, lib_name, force=False):
     """
     nvcc = find_nvcc()
     tag = resolve_tag()
-    lib_path = os.path.join(SCRIPT_DIR, lib_file_name(lib_name, tag))
+    lib_path = os.path.join(BUILD_DIR, lib_file_name(lib_name, tag))
     hash_path = _hash_path(src_name, tag)
     current = _build_key(src_name, tag, nvcc)
 
@@ -621,8 +628,8 @@ def ensure(src_name, lib_name, force=False):
 
     print(f"tabpwa CUDA: rebuilding {os.path.basename(lib_path)} "
           f"({src_name} changed)")
+    os.makedirs(BUILD_DIR, exist_ok=True)   # a cache dir may not exist yet
     if _build_one(src_name, lib_path):
-        os.makedirs(HASH_DIR, exist_ok=True)
         open(hash_path, 'w').write(current)
         return lib_path
     return None
@@ -637,7 +644,7 @@ def is_current(src_name, lib_name=None):
     if lib_name is None:
         lib_name = "libcuda_" + os.path.splitext(src_name)[0] + ".so"
     tag = resolve_tag()
-    lib_path = os.path.join(SCRIPT_DIR, lib_file_name(lib_name, tag))
+    lib_path = os.path.join(BUILD_DIR, lib_file_name(lib_name, tag))
     hash_path = _hash_path(src_name, tag)
     if not (os.path.exists(lib_path) and os.path.exists(hash_path)):
         return False

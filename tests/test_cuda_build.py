@@ -91,7 +91,7 @@ def test_staleness_matches_the_hash_bookkeeping():
     """``is_current`` agrees with what ``ensure`` would decide."""
     src, lib = B.variants()[0]
     tag = B.resolve_tag()
-    lib_path = os.path.join(B.SCRIPT_DIR, B.lib_file_name(lib, tag))
+    lib_path = os.path.join(B.BUILD_DIR, B.lib_file_name(lib, tag))
     hash_path = B._hash_path(src, tag)
     current = B.is_current(src, lib)
     if current:
@@ -199,7 +199,7 @@ def test_force_reaches_ensure(tmp_path, monkeypatch):
              "wb").write(b"#fake")
         return True
 
-    monkeypatch.setattr(B, "HASH_DIR", str(tmp_path))
+    monkeypatch.setattr(B, "BUILD_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_build_one", fake_build_one)
     monkeypatch.setattr(B, "find_nvcc", lambda: "/usr/bin/true")
     monkeypatch.setattr(B, "_build_key", lambda *a, **k: "fixed-key")
@@ -318,9 +318,9 @@ def test_set_arch_rejects_an_unsupported_sm():
     assert B._override_arch is None
 
 
-def test_hash_dir_is_honoured(tmp_path, monkeypatch):
-    """``TABPWA_HASH_DIR`` keeps the bookkeeping out of a read-only tree."""
-    monkeypatch.setattr(B, "HASH_DIR", str(tmp_path))
+def test_the_build_dir_is_honoured(tmp_path, monkeypatch):
+    """One directory holds the ``.hash`` companions (and the binaries)."""
+    monkeypatch.setattr(B, "BUILD_DIR", str(tmp_path))
     p = B._hash_path("kernels_v2.cu", "")
     assert os.path.dirname(p) == str(tmp_path)
     assert p.endswith("kernels_v2.cu.hash")
@@ -351,7 +351,7 @@ def test_the_build_cli_does_not_warn_about_a_duplicate_module():
     """The documented entry point runs without runpy's duplicate warning.
 
     The child gets a CLEAN build environment (no `TABPWA_ARCH`/`TABPWA_LIB_TAG`/
-    `TABPWA_NVCC`/`TABPWA_HASH_DIR`/`TABPWA_CUDA_PTX`, no nvcc needed): `--list`
+    `TABPWA_NVCC`/`TABPWA_BUILD_DIR`/`TABPWA_CUDA_PTX`, no nvcc needed): `--list`
     only selects sources and compares build keys, and on a box where the arch
     probe cannot run `_build_key` degrades to "stale" rather than failing, so
     the exit status stays 0 either way.
