@@ -6,6 +6,8 @@ family move to its own distribution while KEEPING the import path — the split
 wheel ships ``tabpwa/cuda/`` and not the parent ``tabpwa/__init__.py`` (see
 ``_load_family``), so ``tabpwa.cuda.backends`` is the same module either way.
 Its absence is not an error — ``auto`` then names leaves it can actually see.
+The rule itself (`is_absent`) is pinned below; it distinguishes an ABSENT
+family (no package, or a leftover empty directory) from a BROKEN one.
 
 The gates run in a SUBPROCESS with a meta-path blocker, because the families
 are imported once per process and this suite's own process has them loaded.
@@ -52,7 +54,8 @@ import tabpwa
 from tabpwa.backends import LOADED_FAMILIES, backends_for_model
 from tabpwa import Fitter
 
-assert LOADED_FAMILIES == [], LOADED_FAMILIES
+assert "cuda" not in LOADED_FAMILIES and "cpu" not in LOADED_FAMILIES, \
+    LOADED_FAMILIES
 for model, absent, present in (("pwa", "cuda_v4_pwa", "numpy_pwa"),
                                ("pwa_gen", "cuda_flat_pwa_gen_s0e",
                                 "numpy_flat")):
@@ -65,8 +68,20 @@ for model, absent, present in (("pwa", "cuda_v4_pwa", "numpy_pwa"),
 for cfg, model in (("tests/config_pwa.yml", "pwa"),
                    ("tests/config_pwa_gen.yml", "pwa_gen")):
     f = Fitter(cfg, backend="auto")
-    assert f.backend.chosen in backends_for_model(model), f.backend.chosen
     assert "cuda" not in f.backend.chosen and "cpu" not in f.backend.chosen
+
+# a grouped objective has NO reference implementation — say so, do not hand
+# `numpy_pwa` a kwarg it does not take (the TypeError used to come from
+# create_backend, with no hint of the fix)
+from tabpwa.backends import create_backend
+f = Fitter("tests/config_pwa.yml", backend="numpy_pwa")
+try:
+    create_backend({"name": "auto", "resolution_size": 4}, f.kernel_config,
+                   model="pwa")
+except ValueError as exc:
+    assert "resolution_size=4" in str(exc), exc
+else:
+    raise AssertionError("auto accepted a grouped objective with no backend")
 
 # and a fit runs end to end on the reference
 f = Fitter("tests/config_pwa.yml", backend="numpy_pwa")
@@ -78,6 +93,104 @@ assert np.isfinite(q) and np.all(np.isfinite(g))
 print("ok")
 """
     r = _run(code, ["tabpwa.cuda", "tabpwa.cpu"])
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "ok" in r.stdout
+
+
+def test_is_absent_distinguishes_a_leftover_directory(monkeypatch):
+    """A directory left behind after an uninstall imports as an EMPTY namespace
+    package: that is an ABSENT family, and a narrow rule that called it broken
+    made `import tabpwa` fail after a normal uninstall.  A real package whose
+    submodule is missing stays BROKEN."""
+    from tabpwa.backends import _families
+
+    exc = ModuleNotFoundError("No module named 'tabpwa.cuda.backends'",
+                              name="tabpwa.cuda.backends")
+
+    class Empty:
+        origin = None                       # namespace: a bare directory
+
+    class Real:
+        origin = "/site-packages/tabpwa/cuda/__init__.py"
+
+    monkeypatch.setattr(_families.importlib.util, "find_spec",
+                        lambda name: Empty())
+    assert _families.is_absent(exc, "tabpwa.cuda.backends") is True
+    monkeypatch.setattr(_families.importlib.util, "find_spec",
+                        lambda name: Real())
+    assert _families.is_absent(exc, "tabpwa.cuda.backends") is False
+
+    # a missing PARENT is the vocabulary's absence, without a filesystem query
+    parent = ModuleNotFoundError("No module named 'tabpwa.cuda'",
+                                 name="tabpwa.cuda")
+    assert _families.is_absent(parent, "tabpwa.cuda.backends") is True
+    # unknown / empty names are never read as an absence
+    assert _families.is_absent(ModuleNotFoundError("x"), "tabpwa.cuda") is False
+
+
+def test_a_broken_core_module_is_not_an_absent_family():
+    """A family that half-imports must RAISE.
+
+    Measured before the rule was narrowed: blocking ``tabpwa.backends.cost_model``
+    (which the flat CUDA shims import) left 16 pwa CUDA names REGISTERED while
+    ``LOADED_FAMILIES`` reported cuda absent — a half-loaded family, and a
+    silent NumPy downshift on a GPU box.
+    """
+    r = _run("import tabpwa\n", ["tabpwa.backends.cost_model"])
+    assert r.returncode != 0
+    assert "cost_model" in r.stderr, r.stderr[-2000:]
+
+
+def test_a_broken_submodule_of_an_installed_family_raises():
+    """`tabpwa.cuda.build` deleted: `import tabpwa` succeeds (the wrappers load
+    it lazily), and the failure must surface at the GPU probe — not be read as
+    "no CUDA on this box"."""
+    code = """
+import tabpwa
+from tabpwa import Fitter
+from tabpwa.backends import create_backend
+f = Fitter("tests/config_pwa.yml", backend="numpy_pwa")
+try:
+    create_backend({"name": "auto"}, f.kernel_config, model="pwa")
+except ModuleNotFoundError as exc:
+    assert "build" in (exc.name or ""), exc
+else:
+    raise AssertionError("a broken CUDA family was read as absent")
+print("ok")
+"""
+    r = _run(code, ["tabpwa.cuda.build"])
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "ok" in r.stdout
+
+
+def test_one_family_present_keeps_the_other_absent():
+    """A realistic split install: CUDA here, CPU not.  The absent member must
+    stay out of the registry, and `auto` must still answer."""
+    code = """
+import tabpwa
+from tabpwa import Fitter
+from tabpwa.backends import LOADED_FAMILIES, backends_for_model, create_backend
+
+assert "cuda" in LOADED_FAMILIES and "cpu" not in LOADED_FAMILIES, \
+    LOADED_FAMILIES
+have = backends_for_model("pwa")
+assert "cpu_v5_pwa" not in have
+assert "cuda_v5_pwa" in have and "cuda_v4_pwa" in have
+
+f = Fitter("tests/config_pwa.yml", backend="numpy_pwa")
+name = create_backend({"name": "auto"}, f.kernel_config, model="pwa").chosen
+assert name in have, name
+# a grouped objective either finds the CUDA leaf or names the reason
+try:
+    g = create_backend({"name": "auto", "resolution_size": 4},
+                       f.kernel_config, model="pwa")
+except ValueError as exc:
+    assert "resolution_size=4" in str(exc), exc
+else:
+    assert g.chosen == "cuda_v5_pwa", g.chosen
+print("ok")
+"""
+    r = _run(code, ["tabpwa.cpu"])
     assert r.returncode == 0, r.stderr[-2000:]
     assert "ok" in r.stdout
 

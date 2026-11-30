@@ -18,6 +18,7 @@ import subprocess
 
 import numpy as np
 
+from ._families import is_absent
 from .core import (ComputeBackend, backends_for_model, create_backend,
                    register_backend)
 
@@ -100,7 +101,10 @@ def cuda_state():
         from tabpwa.cuda.build import (cuda_hidden, find_nvcc,
                                        gpu_device_present)
     except ModuleNotFoundError as exc:
-        if not (exc.name or "").startswith("tabpwa."):
+        # Only the FAMILY being absent is a fact; a missing module INSIDE
+        # an installed family (or a missing dependency) is a broken install
+        # and must surface.
+        if not is_absent(exc, "tabpwa.cuda.build"):
             raise
         _state = empty
         return _state
@@ -435,8 +439,24 @@ class AutoPWABackend(AutoBackend):
         # / `cpu_v5_pwa` implement it.  A grouped fit therefore cannot use the
         # defaults.
         rs = int(kw.get("resolution_size", 1) or 1)
+        if rs > 1:
+            # A grouped objective exists only in cuda_v5_pwa / cpu_v5_pwa.
+            # Degrading to numpy_pwa would move its TypeError on the kwarg
+            # into create_backend, so refuse HERE, by name.  Without a
+            # visible device only the CPU member can work.
+            order = (("cuda_v5_pwa", "cpu_v5_pwa")
+                     if cuda_state()["has_cuda"] else ("cpu_v5_pwa",))
+            for name in order:
+                if name in backends_for_model(self.MODEL):
+                    return name
+            have = [n for n in ("cuda_v5_pwa", "cpu_v5_pwa")
+                    if n in backends_for_model(self.MODEL)]
+            raise ValueError(
+                "auto: resolution_size=%d needs a grouped objective, and no "
+                "usable backend provides one (installed: %s; cuda_v5_pwa also "
+                "needs a visible device and a working nvcc).  Install the CUDA "
+                "or CPU family, or use resolution_size=1."
+                % (rs, ", ".join(have) or "none"))
         if not cuda_state()["has_cuda"]:
-            return self._registered("cpu_v5_pwa" if rs > 1 else "numpy_pwa",
-                                    "numpy_pwa")
-        return self._registered("cuda_v5_pwa" if rs > 1 else "cuda_v4_pwa",
-                                "numpy_pwa")
+            return self._registered("numpy_pwa")
+        return self._registered("cuda_v4_pwa", "numpy_pwa")

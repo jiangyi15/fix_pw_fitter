@@ -35,67 +35,12 @@ from .core import ALL_BACKENDS, UNIVERSAL_BACKENDS, MODEL_BACKENDS, \
 
 from . import numpy_backend        # noqa: F401 — register NumpyBackend
 
-#: The PLATFORM families are optional: each is imported only for the
-#: registrations its modules perform, and an install may ship core alone (or
-#: carry the family in its own distribution).  A family that is not installed
-#: is simply absent from the registry, so ``auto`` must only name leaves it can
-#: see — which it does.
-#:
-#: Only ``ModuleNotFoundError`` about the FAMILY ITSELF means "not installed".
-#: A missing DEPENDENCY of a family (``cffi``, a broken install) is a real
-#: problem and is re-raised rather than silently read as "no CUDA on this box",
-#: the same rule the GPU probe follows.
-LOADED_FAMILIES = []
+# The PLATFORM families are optional; `_families` owns the
+# "absent vs broken" rule and the record of what loaded.
+from ._families import LOADED_FAMILIES, load_family
 
-
-def _is_absent(exc, module):
-    """Does *exc* mean "*module* is not installed" (rather than it is broken)?
-
-    True when the missing name IS the candidate or a PARENT of it (``tabpwa.cuda``
-    missing makes ``tabpwa.cuda.backends`` absent, not broken), and — for a
-    module inside the package — when the miss is anywhere under ``tabpwa.``
-    (a family whose own submodule is absent is not installed either, while its
-    missing DEPENDENCY is).  Anything else (``cffi``, ``onnxruntime``) is a
-    broken install and must surface.
-    """
-    name = exc.name or ""
-    if not name:
-        return False
-    if name == module or module.startswith(name + "."):
-        return True
-    return module.startswith("tabpwa.") and name.startswith("tabpwa.")
-
-
-def _load_family(label, *candidates):
-    """Import the first *candidate* that is installed; record *label*.
-
-    A family is a SUBPACKAGE, and a split distribution keeps that path: its
-    wheel owns ``tabpwa/cuda/`` (and must NOT carry the parent
-    ``tabpwa/__init__.py``, which belongs to the core install — a second copy
-    overwrites it and its uninstall deletes it, measured).  So
-    ``tabpwa.cuda.backends`` is the SAME import whether the family is bundled
-    or installed separately, and its ``@register_backend`` calls run here
-    either way.  More than one candidate remains supported for a family
-    shipped under a different module name; the first installed one wins.
-    Installing such a package means its code runs at ``import tabpwa`` — the
-    trust an installed distribution already carries.
-    """
-    import importlib
-
-    for module in candidates:
-        try:
-            importlib.import_module(module)
-        except ModuleNotFoundError as exc:
-            if not _is_absent(exc, module):
-                raise
-            continue
-        LOADED_FAMILIES.append(label)
-        return True
-    return False
-
-
-_load_family("cuda", "tabpwa.cuda.backends")
-_load_family("cpu", "tabpwa.cpu.backends")
+load_family("cuda", "tabpwa.cuda.backends")
+load_family("cpu", "tabpwa.cpu.backends")
 
 from . import onnx_backend         # noqa: F401 — register ONNXBackend
 from . import integrated_backend   # noqa: F401 — register IntegratedBackend
@@ -116,4 +61,5 @@ __all__ = [
     "register_backend", "backends_for_model", "backend_class",
     "backend_tags",
     "resolve_backend_spec", "create_backend", "DataHandle", "ComputeBackend",
+    "LOADED_FAMILIES",
 ]
