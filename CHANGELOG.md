@@ -21,7 +21,12 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 - Prebuilt kernels: `ensure()` now prefers a binary shipped beside the
   sources (a `tabpwa-cuda` platform wheel) over compiling, via a manifest
-  (`.tabpwa_built.json`: source digest, cudart major, SASS archs + PTX).  A
+  (`.tabpwa_built.json`: source digest, cudart major, SASS archs + PTX).  The
+  wheel carries its own `libcudart.so.<major>` and PRELOADS it, so the
+  binaries carry no RPATH.  The runtime is resolved on a search path —
+  `TABPWA_CUDART`, the system copy, the `nvidia-cuda-runtime-cu<major>` pip
+  wheel, then the bundled file — with the CUDA major checked, so an installed
+  toolkit or PyTorch runtime is reused instead of duplicated.  A
   local build whose key matches still wins (it is native); an incompatible
   or absent manifest falls back to the source build, and with neither a
   shipped binary nor `nvcc` the failure now says what to install.  No binary
@@ -317,6 +322,11 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- Compiled kernels no longer embed the build checkout: `_build_one` passes the source by
+  NAME with the package as cwd, so `__FILE__` in the `CUDA_CHECK` message reads
+  `kernels_x.cu` instead of `/home/<user>/github/.../kernels_x.cu`.  That string went into
+  `.rodata` (measured), where `strip` cannot remove it, so it would have shipped in every
+  wheel and AppImage.
 - Kernel builds no longer need a writable PACKAGE directory: with no
   `TABPWA_BUILD_DIR`, the `.so` and its `.hash` go to the package dir when it
   is writable (unchanged for a checkout) and otherwise to

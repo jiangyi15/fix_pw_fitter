@@ -443,6 +443,58 @@ def test_is_current_sees_a_shipped_binary(tmp_path, monkeypatch):
     assert B.is_current("kernels_x.cu", "libcuda_x.so") is False
 
 
+def test_a_shipped_binary_preloads_its_bundled_cudart(tmp_path, monkeypatch):
+    """The artifact has NO RPATH, so the bundled runtime must be REGISTERED
+    before the kernel is dlopen'd — otherwise the loader cannot satisfy the
+    kernels' NEEDED soname."""
+    _shipped(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(B, "_preload_cudart", lambda major: calls.append(major))
+    assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
+    assert calls == ["13"]
+
+
+def test_the_preload_tolerates_an_absent_or_unloadable_runtime(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
+    monkeypatch.setattr(B, "_cudart_loaded", None)
+    monkeypatch.delenv("TABPWA_CUDART", raising=False)
+    monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: None)
+    monkeypatch.setattr("ctypes.util.find_library", lambda name: None)
+    B._preload_cudart("13")                       # absent: a silent no-op
+    assert B._cudart_loaded is None
+    (tmp_path / "libcudart.so.13").write_bytes(b"not an ELF")
+    B._preload_cudart("13")                       # unloadable: no raise
+    assert B._cudart_loaded is None               # a later call may retry
+
+
+def test_the_cudart_search_path_order(tmp_path, monkeypatch):
+    """env pin > system > nvidia pip wheel > bundled."""
+    monkeypatch.delenv("TABPWA_CUDART", raising=False)
+    monkeypatch.setattr("ctypes.util.find_library", lambda name: None)
+    monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: None)
+    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
+    assert B.find_cudart("13") is None                    # nothing anywhere
+    (tmp_path / "libcudart.so.13").write_bytes(b"#bundle")
+    assert B.find_cudart("13") == str(tmp_path / "libcudart.so.13")
+
+    pip = tmp_path / "nvidia" / "cuda_runtime" / "lib"
+    pip.mkdir(parents=True)
+    (pip / "libcudart.so.13").write_bytes(b"#pip")
+    monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: str(pip))
+    assert B.find_cudart("13") == str(pip / "libcudart.so.13")   # beats bundle
+
+    monkeypatch.setattr("ctypes.util.find_library",
+                        lambda name: "libcudart.so.13")
+    assert B.find_cudart("13") == "libcudart.so.13"               # beats pip
+    assert B.find_cudart("12") is None            # a cu12 runtime is not cu13
+
+    pin = tmp_path / "pinned"; pin.mkdir()
+    (pin / "libcudart.so.13").write_bytes(b"#pin")
+    monkeypatch.setenv("TABPWA_CUDART", str(pin))
+    assert B.find_cudart("13") == str(pin / "libcudart.so.13")    # beats system
+
+
 def test_without_a_binary_or_nvcc_the_failure_names_the_wheel(
         tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
@@ -452,3 +504,29 @@ def test_without_a_binary_or_nvcc_the_failure_names_the_wheel(
     assert B.ensure("kernels_x.cu", "libcuda_x.so") is None
     err = capsys.readouterr().err
     assert "tabpwa-cuda" in err and "nvcc" in err
+
+
+# ── the artifact must not embed the checkout ───────────────────────
+
+def test_the_compile_uses_a_relative_source_path(monkeypatch):
+    """``__FILE__`` (every kernel's CUDA_CHECK message) must not carry the
+    builder's path: an absolute one reached ``.rodata`` of the shipped binary,
+    where ``strip`` cannot remove it (it is a real string, not debug info).
+    The source is therefore passed by NAME, compiled with the package as cwd.
+    """
+    seen = {}
+
+    class Done:
+        returncode = 0
+        stdout = stderr = ""
+
+    def fake_run(cmd, **kw):
+        seen["cmd"], seen["cwd"] = list(cmd), kw.get("cwd")
+        return Done()
+
+    monkeypatch.setattr(B, "find_nvcc", lambda: "/usr/bin/true")
+    monkeypatch.setattr(B, "_compiler_flags", lambda: ["cc"])
+    monkeypatch.setattr(B.subprocess, "run", fake_run)
+    assert B._build_one("kernels_x.cu", os.path.join("/tmp", "out.so")) is True
+    assert seen["cmd"][-1] == "kernels_x.cu"          # a NAME, not a path
+    assert os.path.abspath(seen["cwd"]) == os.path.abspath(B.SCRIPT_DIR)

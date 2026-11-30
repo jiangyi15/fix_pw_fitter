@@ -590,12 +590,18 @@ def _compiler_flags():
 # ── build one variant ───────────────────────────────────────────
 
 def _build_one(src_name, out_file):
-    """Compile a single .cu -> the (already tag-suffixed) out_file."""
+    """Compile a single .cu -> the (already tag-suffixed) out_file.
+
+    The source is passed as a RELATIVE name and compiled with the package as
+    cwd, so the ``__FILE__`` in every kernel's ``CUDA_CHECK`` message is
+    ``kernels_x.cu`` — an absolute path would embed the builder's checkout in
+    the shipped binary (measured: a conda/``nvcc`` build carried
+    ``/home/<user>/github/.../kernels_x.cu`` in ``.rodata``).
+    """
     if not find_nvcc():
         return False
-    cmd = _compiler_flags() + ['-o', out_file,
-                               os.path.join(SCRIPT_DIR, src_name)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    cmd = _compiler_flags() + ['-o', out_file, src_name]
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=SCRIPT_DIR)
     if r.returncode != 0:
         print(f"\n  nvcc failed on {src_name}:\n{r.stderr[-2000:]}",
               file=sys.stderr)
@@ -698,22 +704,99 @@ def _sm_name(cap):
     return "sm_%s%s" % (major, minor or "0")
 
 
-def _cudart_available(major):
-    """Can ``libcudart.so.<major>`` be loaded — bundled here, or in the system?
+def _cudart_in(directory, major):
+    if not directory:
+        return None
+    path = os.path.join(directory, "libcudart.so.%s" % major)
+    return path if os.path.isfile(path) else None
 
-    A dynamically linked kernel NEEDs it, and the driver does not provide it: a
-    cu12 binary on a cu13-only box must be refused here, not at ``dlopen``.
+
+def _nvidia_cudart_dir():
+    """``site-packages/nvidia/cuda_runtime/lib`` (the official pip runtime)."""
+    try:
+        import importlib.util
+        spec = importlib.util.find_spec("nvidia.cuda_runtime")
+    except (ImportError, ValueError):
+        return None
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    return os.path.join(list(spec.submodule_search_locations)[0], "lib")
+
+
+def find_cudart(major):
+    """The ``libcudart.so.<major>`` to use, in SEARCH ORDER, or ``None``.
+
+    1. ``TABPWA_CUDART`` — a file, or a directory holding the soname;
+    2. the SYSTEM runtime the loader already knows (``ctypes.util.find_library``
+       honours ``LD_LIBRARY_PATH``/ldconfig, so a toolkit install is used);
+    3. the official ``nvidia-cuda-runtime-cu<major>`` pip wheel;
+    4. the copy bundled beside the kernels (a ``tabpwa-cuda`` wheel).
+
+    The MAJOR must match: a cu12 runtime cannot satisfy a cu13 build, and a
+    kernel must not be handed a runtime of another major.  A system copy is
+    preferred over the bundle so a centrally patched/updated runtime is used
+    (the kernels only call long-stable runtime entry points); ``TABPWA_CUDART``
+    pins an exact file when determinism matters more.
     """
     if not major:
-        return False
-    if os.path.exists(os.path.join(SCRIPT_DIR, "libcudart.so.%s" % major)):
-        return True
+        return None
+    want = "libcudart.so.%s" % major
+    pinned = os.environ.get("TABPWA_CUDART")
+    if pinned:
+        path = os.path.expanduser(pinned)
+        if os.path.isdir(path):
+            path = os.path.join(path, want)
+        return path if os.path.isfile(path) else None
     try:
         import ctypes.util
         found = ctypes.util.find_library("cudart")
     except (ImportError, OSError):
-        return False
-    return bool(found and found.endswith(".%s" % major))
+        found = None
+    if found:
+        base = os.path.basename(str(found))
+        if base == want or base.startswith(want + "."):
+            return found
+    hit = _cudart_in(_nvidia_cudart_dir(), major)
+    if hit is not None:
+        return hit
+    return _cudart_in(SCRIPT_DIR, major)
+
+
+def _cudart_available(major):
+    """Can ``libcudart.so.<major>`` be loaded from anywhere on the search path?
+
+    A dynamically linked kernel NEEDs it, and the driver does not provide it: a
+    cu12 binary on a cu13-only box must be refused here, not at ``dlopen``.
+    """
+    return find_cudart(major) is not None
+
+
+_cudart_loaded = None            # the path this process registered, once
+
+
+def _preload_cudart(major):
+    """Register the runtime :func:`find_cudart` picks, before any kernel loads.
+
+    The kernels NEED ``libcudart.so.<major>``, and a wheel must NOT bake an
+    RPATH into its binaries — an RPATH holds the BUILDER's paths, and a
+    relocation would then depend on the installer's filesystem.  A library
+    cannot use ``LD_LIBRARY_PATH`` either (glibc reads it once at process
+    start), so the chosen runtime is loaded BY PATH here: the loader then
+    satisfies the kernels' NEEDED soname from the object it already has.
+    Idempotent; a failure is left to the kernel's own ``dlopen``.
+    """
+    global _cudart_loaded
+    if _cudart_loaded is not None or not major:
+        return
+    path = find_cudart(major)
+    if path is None:
+        return
+    try:
+        import ctypes
+        ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+    except OSError:
+        return
+    _cudart_loaded = path
 
 
 def shipped_lib(lib_name, manifest=None):
@@ -721,7 +804,9 @@ def shipped_lib(lib_name, manifest=None):
 
     Refused when: the manifest does not list it (or the file is absent), the
     sources have moved on, the cudart major is not loadable, or the device's SM
-    has no SASS and the manifest carries no PTX.
+    has no SASS and the manifest carries no PTX.  When accepted, the bundled
+    runtime is PRELOADED (see :func:`_preload_cudart`), so the artifact needs no
+    RPATH.
     """
     m = shipped_manifest() if manifest is None else manifest
     if not m or lib_name not in (m.get("libs") or ()):
@@ -739,6 +824,7 @@ def shipped_lib(lib_name, manifest=None):
             return None
     elif not m.get("ptx"):
         return None                     # cannot verify the arch, no fallback
+    _preload_cudart(m.get("cudart"))
     return path
 
 

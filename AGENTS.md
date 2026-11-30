@@ -540,12 +540,37 @@ is loadable (bundled here or in the system), and the device's SM is in `sass`
 or the manifest carries PTX (driver-side JIT).  `is_current` reports a
 compatible shipped binary too, so `--list` is truthful on a wheel install; with
 neither a shipped binary nor `nvcc`, `ensure` says so on stderr before returning
-None.  The release build is `sm_70,sm_75,sm_86,sm_89,sm_120` +
-`TABPWA_CUDA_PTX=1` from a CUDA 12.8+ toolkit (cu13 cannot emit `sm_70`, and
-12.8 is the first with `sm_120`), with the RPATH scrubbed to `$ORIGIN` — a conda
-build embeds `RPATH /home/<user>/miniconda3/envs/.../lib`, measured.  No binary
-is committed here: the manifest is produced by the release script, and the
-AppImage keeps fat-building its own (`appimag/build.sh`).
+None.  The release build is `release/build_cuda_wheel.py` (cu12 and cu13 are two
+wheels): it checks the toolkit really is the requested major, stages
+`tabpwa/cuda/`, compiles `sm_70,sm_75,sm_86,sm_89,sm_120` (cu13 cannot emit
+`sm_70`; 12.8 is the first with `sm_120`) with `TABPWA_CUDA_PTX=1`, and
+REFUSES **any** RPATH/RUNPATH — the artifact must carry neither the builder's
+paths (`/home/.../envs/x/lib`, measured) nor a pinned loader decision.  It
+builds with `-ccbin /usr/bin/g++` because a conda gcc injects that absolute
+RPATH, and the runtime is chosen by a SEARCH PATH and then **PRELOADED** by
+`ensure` (`ctypes.CDLL(path, RTLD_GLOBAL)`) before the first kernel `dlopen`,
+so the loader satisfies the kernels' `NEEDED` soname: `TABPWA_CUDART` (a file
+or a directory) → the SYSTEM runtime (`ctypes.util.find_library`, which honours
+ldconfig/`LD_LIBRARY_PATH`/a toolkit) → the official
+`nvidia-cuda-runtime-cu<major>` pip wheel
+(`site-packages/nvidia/cuda_runtime/lib`) → the copy bundled beside the
+kernels.  The MAJOR must match (a cu12 runtime cannot satisfy a cu13 build); a
+system copy is preferred so a centrally patched runtime is used, and
+`TABPWA_CUDART` pins one.  Measured: PyPI has real
+`nvidia-cuda-runtime-cu12` wheels (12.9.79 = 3.49 MB) but only placeholders
+for `-cu13`, so the BUNDLE is what makes the cu13 wheel work.  A library
+cannot use `LD_LIBRARY_PATH` (glibc reads it once at process start); `ldd` on
+a no-RPATH kernel reports `libcudart.so.13 => not found` while the same
+`dlopen` succeeds after the preload (this conda python's own
+`DT_RPATH $ORIGIN/../lib` hides that here; a system python has no such path,
+so the preload is required, not incidental).
+Then it writes the manifest and runs `pip wheel`
+on a project that owns `tabpwa.cuda` only.  `_build_one` passes the source by
+NAME with the package as cwd, because `__FILE__` (every kernel's
+`CUDA_CHECK` message) would otherwise embed the builder's checkout in
+`.rodata` — measured, and `strip` cannot remove it (it is a real string, not
+debug info).  No binary is committed here: the manifest is produced by that
+script, and the AppImage keeps fat-building its own (`appimag/build.sh`).
 
 Kernels auto-build on import — `.so` is rebuilt automatically when its build
 key changes (source, **target arch**, tag, nvcc version, schema — SHA-256).
