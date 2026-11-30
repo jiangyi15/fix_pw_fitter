@@ -19,9 +19,9 @@ PLATFORM wheel"):
    entry, ``$ORIGIN``;
 3. copies the toolkit's ``libcudart.so.<major>`` beside the kernels (dynamic
    cudart: a cu12 binary NEEDs ``libcudart.so.12``, which the driver does not
-   provide; ``ensure`` PRELOADS it, so the binaries carry no RPATH) and writes
+   provide; every kernel's ``$ORIGIN`` finds it there) and writes
    ``.tabpwa_built.json`` (source digest, toolkit version, cudart major, SASS
-   archs, PTX archs, libs);
+   archs, PTX archs, libs, per-file sha256+size, the runtime and the rpath);
 4. writes a pyproject whose wheel owns **``tabpwa.cuda`` only** — NOT the
    parent ``tabpwa/__init__.py`` (a second copy is overwritten on install and
    its uninstall deletes ``import tabpwa``, measured) — and runs ``pip wheel``.
@@ -122,13 +122,17 @@ def safe_out(path):
 
 
 def manifest_payload(*, cudart, sass, ptx, cuda=None, sources, libs,
-                     files=None):
-    """``ptx`` is the list of VIRTUAL archs (``compute_X``) the binaries carry:
+                     files=None, runtime=None, rpath=None):
+    """``ptx`` is the list of VIRTUAL archs (spelled ``sm_X`` like ``sass``:
     a ``compute_120`` image only JITs on CC >= 12.0, so the consumer must be
-    able to check it (see ``tabpwa.cuda.build._ptx_covers``)."""
+    able to check it — see ``tabpwa.cuda.build._ptx_covers``).  ``runtime`` is
+    the bundled ``libcudart`` NAME (it is in ``files`` too) and ``rpath`` the
+    entry the kernels must carry."""
     payload = {"schema": 2, "cudart": str(cudart), "sass": list(sass),
                "ptx": sorted(ptx or ()), "sources": sources,
-               "libs": sorted(libs), "files": dict(files or {})}
+               "libs": sorted(libs), "files": dict(files or {}),
+               "runtime": runtime or "libcudart.so.%s" % cudart,
+               "rpath": list(rpath or ())}
     if cuda:
         payload["cuda"] = str(cuda)     # provenance: the toolkit it was built with
     return payload
@@ -154,7 +158,7 @@ package-dir = {{"tabpwa.cuda" = "src/tabpwa/cuda"}}
 packages = ["tabpwa.cuda"]
 
 [tool.setuptools.package-data]
-"tabpwa.cuda" = ["*.cu", "*.so", MANIFEST, "libcudart.so.*"]
+"tabpwa.cuda" = ["*.so", MANIFEST, "libcudart.so.*"]
 '''.replace("MANIFEST", f'"{MANIFEST}"'))
     with open(os.path.join(dest, "setup.cfg"), "w") as fh:
         fh.write(f"[bdist_wheel]\nplat_name = {plat}\n")
@@ -165,7 +169,11 @@ _RPATH = re.compile(r"\((?:RPATH|RUNPATH)\)\s+Library (?:run)?[Rr]?path: "
 
 
 def rpath_entries(path):
-    """The RPATH/RUNPATH entries of *path* (an empty list when it has none)."""
+    """The RPATH/RUNPATH entries of *path* (an empty list when it has none).
+
+    EMPTY fields are kept on purpose: ``"$ORIGIN:"`` searches the current
+    working directory, which is exactly what the caller must be able to see.
+    """
     env = dict(os.environ, LC_ALL="C")      # the wording is localised otherwise
     try:
         r = subprocess.run(["readelf", "-d", path], capture_output=True,
@@ -178,27 +186,24 @@ def rpath_entries(path):
         # probe applies to nvidia-smi)
         raise RuntimeError(f"readelf -d {path} failed: "
                            f"{(r.stderr or r.stdout).strip()[:200]}")
-    for line in r.stdout.splitlines():
+    entries = []
+    for line in r.stdout.splitlines():       # DT_RPATH and DT_RUNPATH, if both
         m = _RPATH.search(line)
         if m:
-            return [x for x in m.group(1).split(":") if x]
-    return []
+            entries.extend(m.group(1).split(":"))
+    return entries
 
 
 def rpath_offenders(paths, allow=()):
     """``(path, entry)`` for every RPATH/RUNPATH entry not in *allow*.
 
-    The artifact carries none: an RPATH holds the BUILDER's paths, so it either
-    breaks on another machine (conda's ``/home/.../envs/x/lib``, measured) or
-    pins the install location (``$ORIGIN`` is relocatable but still a decision
-    the LOADER should not have to make — the bundled runtime is preloaded).
+    A path-bearing entry is always an offender (conda's
+    ``/home/.../envs/x/lib``, measured): the wheel resolves its runtime with
+    ``$ORIGIN``, so any other entry either breaks on another machine or points
+    somewhere the artifact does not own.
     """
-    bad = []
-    for p in paths:
-        for entry in rpath_entries(p):
-            if entry not in allow:
-                bad.append((p, entry))
-    return bad
+    return [(p, entry) for p in paths
+            for entry in rpath_entries(p) if entry not in allow]
 
 
 def _sources_digest(sources):
@@ -292,6 +297,9 @@ def build(args):
         elif (name.startswith(("libcuda_", "tmp")) and name.endswith(".so")
               and name not in libs):
             os.remove(path)                             # a --keep leftover
+        elif (name.startswith("kernels_") and name.endswith(".cu")
+              and name not in sources):
+            os.remove(path)     # a stale source changes _sources_digest()
 
     cudart_so = f"libcudart.so.{major}"
     found = None
@@ -305,6 +313,9 @@ def build(args):
     if found is None:
         raise SystemExit(f"{cudart_so} not found beside {nvcc} — the wheel must "
                          f"carry it (dynamic cudart)")
+    for name in os.listdir(stage):
+        if (name.startswith("libcudart.so.") and name != cudart_so):
+            os.remove(os.path.join(stage, name))        # a --keep leftover
     shutil.copyfile(os.path.realpath(found), os.path.join(stage, cudart_so))
 
     # EVERY binary the wheel will ship — including the vendored runtime, whose
@@ -323,6 +334,8 @@ def build(args):
         subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", path], check=True)
     wrong = []
     for path in kernels:                # one readelf per kernel
+        # rpath_entries keeps EMPTY fields: "$ORIGIN:" makes the loader search
+        # the CURRENT WORKING DIRECTORY, so it must fail this check too
         entries = rpath_entries(path)
         if entries != ["$ORIGIN"]:
             wrong.append((path, entries))
@@ -338,13 +351,14 @@ def build(args):
             + "; ".join(f"{os.path.basename(p)} -> {r}" for p, r in bad[:3]))
 
     files = {}
-    for name in libs:
+    for name in libs + [cudart_so]:
         blob = open(os.path.join(stage, name), "rb").read()
         files[name] = {"sha256": hashlib.sha256(blob).hexdigest(),
                        "size": len(blob)}
     payload = manifest_payload(
         cudart=major, sass=archs, ptx=archs,   # code=[sm, compute_sm] per arch
-        cuda=full, sources=_sources_digest(sources), libs=libs, files=files)
+        cuda=full, sources=_sources_digest(sources), libs=libs, files=files,
+        runtime=cudart_so, rpath=["$ORIGIN"])
     import json
     with open(os.path.join(stage, MANIFEST), "w") as fh:
         json.dump(payload, fh, indent=1, sort_keys=True)
@@ -377,8 +391,8 @@ def main(argv=None):
     ap.add_argument("--plat", default="linux_x86_64",
                     help="wheel platform tag (manylinux_2_28_x86_64 to publish)")
     ap.add_argument("--ccbin", default="/usr/bin/g++",
-                    help="host compiler for nvcc; /usr/bin/g++ avoids conda's "
-                         "absolute RPATH (empty keeps the default)")
+                    help="host compiler for nvcc (empty keeps its default); "
+                         "patchelf normalises the RPATH either way")
     ap.add_argument("--out", default="build/cuda_wheel",
                     help="staging project directory")
     ap.add_argument("--wheel-dir", default="dist", help="where the .whl lands")

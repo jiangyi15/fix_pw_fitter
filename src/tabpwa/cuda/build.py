@@ -85,7 +85,21 @@ def _discover():
 #: :func:`variants` is the live view).
 VARIANTS = _discover()
 
-_override_arch = os.environ.get("TABPWA_ARCH") or None   # set via set_arch() or --arch
+def _normalise_arch(arch):
+    """``compute_86`` and ``sm_86`` are ONE target (and one build key)."""
+    if not arch:
+        return ""
+    out = []
+    for part in str(arch).split(","):
+        part = part.strip()
+        if part.startswith("compute_"):
+            part = "sm_" + part.split("_", 1)[1]
+        if part:
+            out.append(part)
+    return ",".join(out)
+
+
+_override_arch = _normalise_arch(os.environ.get("TABPWA_ARCH") or "") or None   # set via set_arch() or --arch
 _override_tag = None    # set via set_tag() or --tag
 _tag_cache = {}
 _flags_cache = None     # compiler flag prefix, probed once (see _compiler_flags)
@@ -281,7 +295,7 @@ def set_arch(arch):
     requested architectures (see :func:`validate_arch`).
     """
     global _override_arch, _flags_cache, _flags_key
-    _override_arch = arch
+    _override_arch = _normalise_arch(arch) or None
     _flags_cache = None       # the arch flags are part of the prefix
     _flags_key = None
     _tag_cache.clear()
@@ -518,10 +532,10 @@ _nvcc_versions = {}
 
 
 def _nvcc_version(nvcc):
-    """``(full, major)`` from ``nvcc --version``, cached per executable path.
+    """The toolkit version from ``nvcc --version``, cached per executable AND its
+    mtime (a repointed ``/usr/local/cuda`` must not keep the old identity).
 
-    ``--version`` costs ~20 ms and the build key needs it per kernel; caching it
-    per process is safe (the toolkit does not change underneath us).
+    ``--version`` costs ~20 ms and the build key needs it per kernel.
     """
     try:
         stamp = os.path.getmtime(nvcc)
@@ -531,8 +545,7 @@ def _nvcc_version(nvcc):
     if key not in _nvcc_versions:
         r = subprocess.run([nvcc, '--version'], capture_output=True, text=True)
         m = re.search(r"release (\d+\.\d+)", r.stdout or "")
-        full = m.group(1) if m else "unknown"
-        _nvcc_versions[key] = (full, full.split(".")[0] if m else None)
+        _nvcc_versions[key] = m.group(1) if m else "unknown"
     return _nvcc_versions[key]
 
 
@@ -564,7 +577,7 @@ def _build_key(src_name, tag, nvcc):
     if _ptx_enabled():
         h.update(b"ptx:1")
     if nvcc:
-        h.update(_nvcc_version(nvcc)[0].encode())
+        h.update(_nvcc_version(nvcc).encode())
         h.update(nvcc.encode())
     return h.hexdigest()
 
@@ -733,6 +746,39 @@ def _sources_digest():
     return h.hexdigest()
 
 
+def _blob_ok(path, rec):
+    """Does *path* match its recorded size + sha256?  False when it cannot be
+    read or the manifest does not vouch for it (a 4-byte magic cannot tell a
+    truncated copy from a whole one, measured)."""
+    if not rec.get("sha256"):
+        return False
+    try:
+        with open(path, "rb") as fh:
+            blob = fh.read()
+    except OSError:
+        return False
+    return (len(blob) == rec.get("size")
+            and hashlib.sha256(blob).hexdigest() == rec["sha256"])
+
+
+_runtime_ok = {}
+
+
+def _runtime_loads(path):
+    """Can the runtime actually be LOADED here?  It NEEDs the system
+    libstdc++/libgcc, so "present" is not "usable" — refuse the set and let the
+    source build (or its message) take over instead of an opaque cffi error per
+    kernel.  Memoised per process."""
+    if path not in _runtime_ok:
+        try:
+            import ctypes
+            ctypes.CDLL(path)
+            _runtime_ok[path] = True
+        except OSError:
+            _runtime_ok[path] = False
+    return _runtime_ok[path]
+
+
 def shipped_manifest():
     """The manifest beside the sources, parsed — or None."""
     try:
@@ -805,33 +851,29 @@ def shipped_lib(lib_name, manifest=None):
     """The shipped binary for *lib_name* IF it can run on this box, else None.
 
     Refused when: the manifest does not list it, the file does not match its
-    recorded size/sha256, the sources have moved on, the bundled runtime is
-    absent, an explicit ``--arch`` is not in the SASS set, or the device's SM
-    has no SASS and no ``ptx`` arch <= it.  A shipped kernel finds its runtime
-    through ``RPATH $ORIGIN`` — no preload, no search path.
+    recorded size/sha256, the manifest does not declare ``rpath ["$ORIGIN"]``,
+    the runtime it names is absent/unusable (also digest-checked), the sources
+    have moved on, an explicit ``--arch`` is not in the SASS set, or the device's
+    SM has no SASS and no ``ptx`` arch <= it.  A shipped kernel finds its
+    runtime through ``$ORIGIN`` — no preload, no search path.
     """
     m = shipped_manifest() if manifest is None else manifest
     if not m or lib_name not in (m.get("libs") or ()):
         return None
     path = os.path.join(SCRIPT_DIR, lib_name)
-    rec = (m.get("files") or {}).get(lib_name) or {}
-    # schema 2 vouches for every library: size + sha256 (a 4-byte magic cannot
-    # tell a truncated copy from a whole one, measured)
-    if not rec.get("sha256"):
-        return None
-    try:
-        with open(path, "rb") as fh:
-            blob = fh.read()
-    except OSError:
-        return None
-    if (len(blob) != rec.get("size")
-            or hashlib.sha256(blob).hexdigest() != rec["sha256"]):
-        return None
+    if not _blob_ok(path, (m.get("files") or {}).get(lib_name) or {}):
+        return None                     # absent, or not the file it vouches for
     if m.get("sources") != _sources_digest():
         return None                     # built from other sources
-    runtime = os.path.join(SCRIPT_DIR, "libcudart.so.%s" % m.get("cudart"))
-    if not os.path.isfile(runtime):
-        return None                     # an incomplete wheel: $ORIGIN would fail
+    if list(m.get("rpath") or ()) != ["$ORIGIN"]:
+        return None                     # built without the $ORIGIN step
+    runtime = os.path.join(SCRIPT_DIR, m.get("runtime") or
+                           "libcudart.so.%s" % m.get("cudart"))
+    rt_rec = (m.get("files") or {}).get(os.path.basename(runtime)) or {}
+    if not _blob_ok(runtime, rt_rec):
+        return None                     # absent, or not the file it vouches for
+    if not _runtime_loads(runtime):
+        return None                     # present but unusable (its own NEEDED)
     ptx = m.get("ptx")
     sass = m.get("sass") or ()
     requested = _override_arch
@@ -856,7 +898,7 @@ def shipped_lib(lib_name, manifest=None):
                 return None
         elif not ptx:
             return None                 # cannot verify the arch, no fallback
-    return path
+    return os.path.realpath(path)       # $ORIGIN is the name given to dlopen
 
 
 def is_current(src_name, lib_name=None):

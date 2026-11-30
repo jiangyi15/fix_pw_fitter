@@ -85,6 +85,21 @@ def test_a_shipped_install_is_never_built_into(tmp_path, monkeypatch):
         str(tmp_path / "cache"), "tabpwa", install_key(str(pkg.parent)), "cuda")
 
 
+def test_an_explicit_pin_back_at_the_package_yields_to_the_cache(
+        tmp_path, monkeypatch):
+    """A shipped package is never built into in place, even when TABPWA_BUILD_DIR
+    points back at it."""
+    from tabpwa._builddirs import build_dir
+
+    pkg = tmp_path / "site" / "tabpwa" / "cuda"
+    pkg.mkdir(parents=True)
+    monkeypatch.setenv("TABPWA_BUILD_DIR", str(pkg.parent))   # <root>/cuda == pkg
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    got = build_dir(str(pkg), shipped=True)
+    assert os.path.realpath(got) != os.path.realpath(str(pkg))
+    assert str(tmp_path / "cache") in got
+
+
 def test_the_cache_root_honours_xdg(tmp_path, monkeypatch):
     from tabpwa._builddirs import cache_root
 

@@ -531,7 +531,9 @@ and a manifest beside them::
     {"schema": 2, "cudart": "12", "cuda": "12.9", "sass": ["sm_70", ...],
      "ptx": ["sm_70", ...], "sources": "<sha256 over kernels_*.cu>",
      "libs": ["libcuda_*.so", ...],
-     "files": {"libcuda_x.so": {"sha256": "…", "size": 123456}}}
+     "files": {"libcuda_x.so": {"sha256": "…", "size": 123456},
+               "libcudart.so.12": {"sha256": "…", "size": 758321}},
+     "runtime": "libcudart.so.12", "rpath": ["$ORIGIN"]}
 
 The BUILD KEY cannot validate a shipped binary (it names the BUILDER's nvcc),
 so the manifest is its own provenance record and `ensure` resolves in THREE
@@ -557,8 +559,10 @@ measured failure:
   invariant `_arch_signature` protects for local builds;
 * a manifest entry is accepted only if the file matches its recorded **size and
   sha256** (a 4-byte magic cannot tell a truncated copy from a whole one —
-  measured) and the runtime the manifest names is present beside it; `$ORIGIN`
-  finds it, so nothing is preloaded and nothing is searched for.
+  measured), the manifest declares `rpath ["$ORIGIN"]`, and the runtime it names
+  is present, digest-correct and PROBE-LOADED once per process (it NEEDs the
+  system libstdc++/libgcc, so "present" is not "usable"; an unusable one is
+  refused instead of an opaque cffi error per kernel).
 * the source digest is recomputed per call (2.5 ms over the 40 sources), so an
   edited kernel invalidates a shipped set instead of being frozen at import.
 
@@ -568,24 +572,30 @@ wheels): it checks the toolkit really is the requested major, stages
 (cu12 only), T4 `sm_75`, A100 `sm_80`, RTX `sm_86/89`, H100 `sm_90`, B100
 `sm_100`, Blackwell `sm_120/121`; cu13 cannot emit `sm_70`, and 12.8 is the
 first with `sm_120` — with `TABPWA_CUDA_PTX=1`, and
-gives every kernel exactly ONE RPATH entry, **`$ORIGIN`**, with `patchelf`
-(which REPLACES whatever the compiler injected — a conda gcc adds its own
-absolute `-rpath`, measured).  `$ORIGIN` is not a path: the loader expands it
+gives every kernel one **`$ORIGIN`** entry with `patchelf` (which REPLACES
+whatever the compiler injected — a conda gcc adds its own absolute `-rpath`,
+measured).  It is a DT_RUNPATH, so a user-set `LD_LIBRARY_PATH` still takes
+precedence over the bundled copy — the conventional order, and the reason the
+checker accepts a single `$ORIGIN` entry rather than demanding `--force-rpath`.  `$ORIGIN` is not a path: the loader expands it
 from the kernel's own location at LOAD time, so the bundled `libcudart` is found
-next to the kernel at any cwd and on any machine, and a system copy is only
-reached if the wheel's own file is missing (which `shipped_lib` refuses up
-front).  `RPATH=""` is NOT that — an empty entry means the CURRENT WORKING
-DIRECTORY (measured: a kernel with an empty rpath fails from `/tmp` while its
-runtime sits beside it, and loads once the runtime is in `/tmp`), so it is
-non-deterministic and a known hijack vector.  It builds with `-ccbin
+next to the kernel at any cwd and on any machine; a system copy is reached only
+through `LD_LIBRARY_PATH` (which outranks a RUNPATH) or when the wheel's own file
+is absent (which `shipped_lib` refuses up front).  `RPATH=""` / `"$ORIGIN:"` is
+NOT that — an EMPTY ENTRY means the CURRENT WORKING DIRECTORY (measured with
+`RPATH [:/nonexistent]`: the kernel fails from `/tmp` while its runtime sits
+beside it, and loads once a runtime is IN `/tmp`), which is non-deterministic and
+a known hijack vector; an ABSENT tag simply cannot find the bundled runtime at
+all.  It builds with `-ccbin
 /usr/bin/g++` where the toolkit supports it; when it cannot (CUDA 12.9 rejects
 gcc 15, and `-allow-unsupported-compiler` then fails on libstdc++ 15 headers)
 the conda gcc 14.3 is used and patchelf normalises both toolchains to the same
-one entry.  No search path, no preload, no `TABPWA_CUDART` — a library could not
-resolve the runtime itself (`LD_LIBRARY_PATH` is read once at process start),
-which is exactly what the RPATH is for.
+one entry.  No search path, no preload, no `TABPWA_CUDART` — a library cannot set
+`LD_LIBRARY_PATH` for itself, which is exactly what the RPATH is for.
 Then it writes the manifest and runs `pip wheel`
-on a project that owns `tabpwa.cuda` only.  `_build_one` passes the source by
+on a project that owns `tabpwa.cuda` only — the binaries, the runtime and the
+manifest, NOT the `.cu` sources (the core ships them: two owners of one path
+means uninstalling the split deletes them and leaves `tabpwa` naming CUDA
+backends it can no longer build, measured).  `_build_one` passes the source by
 NAME with the package as cwd, because `__FILE__` (every kernel's
 `CUDA_CHECK` message) would otherwise embed the builder's checkout in
 `.rodata` — measured, and `strip` cannot remove it (it is a real string, not

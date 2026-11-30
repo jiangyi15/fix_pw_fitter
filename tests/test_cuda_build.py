@@ -382,16 +382,21 @@ def _shipped(tmp_path, monkeypatch, *, libs=("libcuda_x.so",),
 
     if write_lib:
         (tmp_path / "libcuda_x.so").write_bytes(BLOB)
-    (tmp_path / "libcudart.so.13").write_bytes(BLOB)
+    files = {"libcuda_x.so": {"sha256": hashlib.sha256(BLOB).hexdigest(),
+                              "size": len(BLOB)}}
+    if cudart == "13":                  # cudart="99" models an incomplete wheel
+        (tmp_path / "libcudart.so.13").write_bytes(BLOB)
+        files["libcudart.so.13"] = {"sha256": hashlib.sha256(BLOB).hexdigest(),
+                                    "size": len(BLOB)}
     (tmp_path / B.MANIFEST_NAME).write_text(json.dumps({
         "schema": 2, "cudart": cudart, "sass": list(sass), "ptx": list(ptx),
         "sources": sources, "libs": list(libs),
-        "files": {"libcuda_x.so": {
-            "sha256": hashlib.sha256(BLOB).hexdigest(),
-            "size": len(BLOB)}}}))
+        "runtime": "libcudart.so.%s" % cudart, "rpath": ["$ORIGIN"],
+        "files": files}))
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: DIGEST)
     monkeypatch.setattr(B, "_gpu_compute_caps", lambda: list(caps))
+    monkeypatch.setattr(B, "_runtime_loads", lambda path: True)
 
 
 def test_a_shipped_binary_is_used_without_nvcc(tmp_path, monkeypatch):
@@ -469,6 +474,35 @@ def test_a_shipped_binary_needs_its_bundled_runtime(tmp_path, monkeypatch):
 
 
 
+
+
+def test_a_shipped_binary_needs_a_runtime_that_actually_loads(
+        tmp_path, monkeypatch):
+    """Present + digest-correct is not enough: the runtime NEEDs the system
+    libstdc++/libgcc, so it is probe-loaded once and refused when unusable."""
+    import hashlib
+    import json
+
+    real = "/usr/lib/x86_64-linux-gnu/libm.so.6"   # any loadable ELF
+    if not os.path.exists(real):
+        pytest.skip("no libm to stand in for a runtime")
+    real_load = B._runtime_loads
+    _shipped(tmp_path, monkeypatch)                # patches _runtime_loads True
+    monkeypatch.setattr(B, "_runtime_loads", real_load)
+    monkeypatch.setattr(B, "_runtime_ok", {})
+
+    def revouch(blob):
+        (tmp_path / "libcudart.so.13").write_bytes(blob)
+        m = json.loads((tmp_path / B.MANIFEST_NAME).read_text())
+        m["files"]["libcudart.so.13"] = {
+            "sha256": hashlib.sha256(blob).hexdigest(), "size": len(blob)}
+        (tmp_path / B.MANIFEST_NAME).write_text(json.dumps(m))
+
+    revouch(b"not a library")                      # digest OK, load fails
+    assert B.shipped_lib("libcuda_x.so") is None
+    monkeypatch.setattr(B, "_runtime_ok", {})
+    revouch(open(real, "rb").read())               # a real ELF loads
+    assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
 
 
 def test_a_shipped_binary_cannot_outlive_its_sources(tmp_path, monkeypatch):
@@ -647,8 +681,20 @@ def test_origin_resolves_the_bundled_runtime_from_any_cwd(tmp_path):
             "h = ctypes.CDLL(sys.argv[1])\n"
             "h.probe.restype = ctypes.c_int\n"
             "print('probe', h.probe())\n")
+    child = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     r = subprocess.run([sys_py, "-c", code, str(lib)], capture_output=True,
-                       text=True, timeout=120, cwd="/tmp",
-                       env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+                       text=True, timeout=120, cwd="/tmp", env=child)
     assert r.returncode == 0, r.stderr[-1500:]
     assert "probe" in r.stdout, r.stdout
+    # NEGATIVE control: the same stub without the runtime beside it must FAIL,
+    # or this box resolves the soname by itself and the test proves nothing
+    import shutil
+    away = tmp_path / "away"
+    away.mkdir()
+    shutil.copyfile(lib, away / "libx.so")
+    r2 = subprocess.run([sys_py, "-c", code, str(away / "libx.so")],
+                        capture_output=True, text=True, timeout=120, cwd="/tmp",
+                        env=child)
+    if r2.returncode == 0:
+        pytest.skip("this box resolves the soname through the default search "
+                    "path; $ORIGIN cannot be isolated here")

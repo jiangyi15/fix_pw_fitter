@@ -26,8 +26,11 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   wheel carries its own `libcudart.so.<major>` and finds it with **RPATH
   `$ORIGIN`** — one entry on every kernel, expanded by the loader from the
   kernel's own location, so the runtime is next to it at any cwd and on any
-  machine.  An EMPTY rpath is not the same thing: it searches the working
-  directory (measured), which is non-deterministic and a hijack vector.  A
+  machine.  An EMPTY ENTRY (`$ORIGIN:`) is not the same thing: it searches the
+  working directory (measured), which is non-deterministic and a hijack vector.
+  The split ships the binaries, the runtime and the manifest — not the `.cu`
+  sources (the core ships those; two owners of one path means uninstalling the
+  split deletes them).  A
   local build whose key matches still wins (it is native); an incompatible
   or absent manifest falls back to the source build, and with neither a
   shipped binary nor `nvcc` the failure now says what to install.  No binary
@@ -342,7 +345,8 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   carrying a manifest is never built into in place (a rebuild overwrote the
   wheel's own `.so`, and a failed one left it truncated for the manifest to
   accept); a compile is atomic (private temp + `os.replace`); a shipped file
-  must be an ELF and its runtime must actually LOAD; an explicit `--arch`
+  must match its recorded sha256 and its runtime must be present, digest-verified
+  and loadable; an explicit `--arch`
   requires that SASS in the set (PTX is not a substitute); the source digest is
   no longer cached, so an edited kernel invalidates the wheel; `is_current`
   checks the local build before the shipped one, as `ensure` resolves.

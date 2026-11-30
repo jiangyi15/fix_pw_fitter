@@ -58,6 +58,10 @@ def test_the_wheel_owns_the_subpackage_and_not_the_parent(tmp_path):
     assert "tabpwa/cuda/" + W.MANIFEST in names
     assert "tabpwa/__init__.py" not in names
     assert not [n for n in names if n.endswith(".hash")]
+    # the .cu sources belong to the CORE wheel (a pinned dependency): two owners
+    # of one path means uninstalling the split deletes them and leaves tabpwa
+    # naming CUDA backends it can no longer build (measured)
+    assert not [n for n in names if n.endswith(".cu")]
     meta = zipfile.ZipFile(wheel).read(
         next(n for n in names if n.endswith("METADATA"))).decode()
     assert "Name: tabpwa-cuda-cu13" in meta
@@ -74,15 +78,19 @@ def test_the_manifest_is_what_ensure_reads(tmp_path, monkeypatch):
     (tmp_path / "libcudart.so.13").write_bytes(
         b"\x7fELF\x02\x01\x01" + b"\0" * 8)
     blob = (tmp_path / "libcuda_x.so").read_bytes()
+    rt = (tmp_path / "libcudart.so.13").read_bytes()
     payload = W.manifest_payload(
         cudart="13", sass=["sm_120"], ptx=["sm_120"], sources="dg",
-        libs=["libcuda_x.so"],
+        libs=["libcuda_x.so"], runtime="libcudart.so.13", rpath=["$ORIGIN"],
         files={"libcuda_x.so": {"sha256": hashlib.sha256(blob).hexdigest(),
-                                "size": len(blob)}})
+                                "size": len(blob)},
+               "libcudart.so.13": {"sha256": hashlib.sha256(rt).hexdigest(),
+                                   "size": len(rt)}})
     (tmp_path / B.MANIFEST_NAME).write_text(json.dumps(payload))
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: "dg")
     monkeypatch.setattr(B, "_gpu_compute_caps", lambda: ["12.0"])
+    monkeypatch.setattr(B, "_runtime_loads", lambda path: True)
     assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
 
 
@@ -99,10 +107,10 @@ def test_the_default_arch_set_follows_the_toolkit():
     assert W.default_archs("12", ["sm_75"]) == ["sm_75"]
 
 
-def test_any_rpath_is_an_error(tmp_path):
-    """The wheel ships NO RPATH: an absolute one embeds the builder's prefix
-    (measured: a conda gcc adds its own), and even `$ORIGIN` pins a loader
-    decision the artifact does not need — the runtime is preloaded."""
+def test_only_origin_is_allowed(tmp_path):
+    """A path-bearing entry is always an offender (it belongs to the builder),
+    `$ORIGIN` is the ONE entry the kernels carry — and it must be the WHOLE
+    entry: an EMPTY field (``$ORIGIN:``) makes the loader search the cwd."""
     W = _script()
     if not shutil.which("gcc") or not shutil.which("readelf"):
         pytest.skip("needs gcc and readelf")
@@ -118,6 +126,11 @@ def test_any_rpath_is_an_error(tmp_path):
             # the VENDORED runtime is the one exception: NVIDIA ships it with
             # $ORIGIN, which is relocatable (measured)
             assert W.rpath_offenders([str(lib)], allow={"$ORIGIN"}) == []
+            if shutil.which("patchelf"):
+                subprocess.run(["patchelf", "--set-rpath", "$ORIGIN:",
+                                str(lib)], check=True)
+                assert W.rpath_entries(str(lib)) == ["$ORIGIN", ""]
+                assert W.rpath_entries(str(lib)) != ["$ORIGIN"]
 
 def test_an_unreadable_binary_is_an_error_not_an_absence(tmp_path):
     """A probe that did not answer is not "no RPATH" (the GPU probe's rule)."""
