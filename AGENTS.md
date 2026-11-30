@@ -559,7 +559,9 @@ ldconfig/`LD_LIBRARY_PATH`/a toolkit) → the official
 (`site-packages/nvidia/cuda_runtime/lib`) → the copy bundled beside the
 kernels.  The MAJOR must match (a cu12 runtime cannot satisfy a cu13 build); a
 system copy is preferred so a centrally patched runtime is used, and
-`TABPWA_CUDART` pins one.  Measured: PyPI has real
+`TABPWA_CUDART` pins one — including the bundled file, which is the right
+answer when that system copy is OLDER than the toolkit the wheel was built
+with, since a symbol added after it then surfaces as a `dlopen` error.  Measured: PyPI has real
 `nvidia-cuda-runtime-cu12` wheels (12.9.79 = 3.49 MB) but only placeholders
 for `-cu13`, so the BUNDLE is what makes the cu13 wheel work.  A library
 cannot use `LD_LIBRARY_PATH` (glibc reads it once at process start); `ldd` on

@@ -549,3 +549,50 @@ def test_the_compile_uses_a_relative_source_path(monkeypatch):
     assert B._build_one("kernels_x.cu", os.path.join("/tmp", "out.so")) is True
     assert seen["cmd"][-1] == "kernels_x.cu"          # a NAME, not a path
     assert os.path.abspath(seen["cwd"]) == os.path.abspath(B.SCRIPT_DIR)
+
+
+# ── the release mechanism end to end (no nvcc needed) ──────────────
+
+def test_a_preloaded_runtime_satisfies_a_no_rpath_binary(tmp_path):
+    """A stub that NEEDs ``libcudart`` and carries NO RPATH loads only after the
+    runtime is preloaded — the whole reason the wheel can ship no RPATH.
+
+    It runs in the SYSTEM python: a conda interpreter's own
+    ``DT_RPATH $ORIGIN/../lib`` applies to every dlopen in its process and would
+    hide the failure (measured).
+    """
+    sys_py = "/usr/bin/python3"
+    if not os.path.exists(sys_py) or not os.path.exists("/usr/bin/gcc"):
+        pytest.skip("needs a system python3 and gcc")
+    cudart = B.find_cudart("13")
+    if not cudart or not os.path.isfile(cudart):
+        pytest.skip("no libcudart.so.13 on this box to link against")
+
+    src = tmp_path / "x.c"
+    src.write_text("extern int cudaGetDeviceCount(int *);\n"
+                   "int probe(void){int n = 0; cudaGetDeviceCount(&n); return n;}\n")
+    lib = tmp_path / "libx.so"
+    subprocess.run(["/usr/bin/gcc", "-shared", "-fPIC", "-o", str(lib),
+                    str(src), "-L", os.path.dirname(cudart),
+                    "-l:libcudart.so.13"], check=True)
+    dyn = subprocess.run(["readelf", "-d", str(lib)],
+                         capture_output=True, text=True).stdout
+    assert "libcudart.so.13" in dyn
+    assert "RPATH" not in dyn and "RUNPATH" not in dyn
+
+    code = ("import ctypes, sys\n"
+            "lib, rt = sys.argv[1], sys.argv[2]\n"
+            "try:\n"
+            "    ctypes.CDLL(lib)\n"
+            "    print('loaded-without-preload')\n"
+            "except OSError:\n"
+            "    print('failed-without-preload')\n"
+            "ctypes.CDLL(rt, mode=ctypes.RTLD_GLOBAL)\n"
+            "h = ctypes.CDLL(lib)\n"
+            "h.probe.restype = ctypes.c_int\n"
+            "print('probe', h.probe())\n")
+    r = subprocess.run([sys_py, "-c", code, str(lib), os.path.realpath(cudart)],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-1500:]
+    assert "failed-without-preload" in r.stdout, r.stdout
+    assert "probe" in r.stdout, r.stdout
