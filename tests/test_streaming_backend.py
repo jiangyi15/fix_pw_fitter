@@ -16,7 +16,8 @@ Three things must hold, and they fail differently:
 import numpy as np
 import pytest
 
-from tabpwa.backends import create_backend
+from tabpwa.backends import PlainHandle, create_backend
+from tabpwa.backends.core import ComputeBackend
 from tabpwa.backends.streaming import _release
 from tabpwa.monitor import free_bytes, sync
 
@@ -303,8 +304,6 @@ def test_every_backend_handle_is_freeable():
     """The delegate frees each chunk's handle; the CPU handles ARE dicts, so the
     contract is a dict SUBCLASS with a no-op ``free`` (``PlainHandle``) rather
     than duck typing — that is why generic code needs no ``hasattr``."""
-    from tabpwa.backends import PlainHandle
-
     kc, _ = _fixture()
     data = _sample(kc, 200)
     be = create_backend("numpy_flat", kc, model="pwa_gen")
@@ -540,6 +539,100 @@ def test_a_freed_handle_refuses_instead_of_returning_zero():
     with pytest.raises(RuntimeError):
         stream.compute(params, h, norm=1.3)
     stream.free()
+
+
+class _StubBase(ComputeBackend):
+    """A base for the contract paths a real kernel never produces."""
+
+    def __init__(self, keys_per_call, p_none=False):
+        self.keys_per_call = list(keys_per_call)
+        self.p_none = bool(p_none)
+        self.calls = 0
+
+    def load_data(self, data):
+        return PlainHandle(dict(data))
+
+    def compute(self, params, h, norm=None, return_p=True):
+        keys = self.keys_per_call[min(self.calls, len(self.keys_per_call) - 1)]
+        self.calls += 1
+        n = len(h["mass"])
+        g = {k: np.full(2, float(n)) for k in keys}
+        return float(n), g, (None if self.p_none else np.zeros(n))
+
+
+def _stub_stream(kc, base, chunk_events=2):
+    from tabpwa.backends.streaming import StreamingBackend
+    return StreamingBackend(kc, base=base, chunk_events=chunk_events)
+
+
+def test_a_drifting_gradient_key_set_is_refused():
+    """A block in one chunk and not the next would leave a silently short sum."""
+    kc, params = _fixture()
+    st = _stub_stream(kc, _StubBase([["a"], ["b"]]))
+    h = st.load_data(_sample(kc, 4))
+    with pytest.raises(RuntimeError, match="different gradient blocks"):
+        st.compute(params, h, norm=None)
+    h.free()
+    st.free()
+
+
+def test_a_base_that_ignores_return_p_is_refused():
+    kc, params = _fixture()
+    st = _stub_stream(kc, _StubBase([["a"]], p_none=True))
+    h = st.load_data(_sample(kc, 4))
+    with pytest.raises(RuntimeError, match="no P"):
+        st.compute(params, h, norm=None, return_p=True)
+    h.free()
+    st.free()
+
+
+def test_a_clean_stub_base_is_summed():
+    """The same stub, well behaved: the delegate adds its per-chunk values."""
+    kc, params = _fixture()
+    st = _stub_stream(kc, _StubBase([["a"]]))
+    h = st.load_data(_sample(kc, 5))
+    q, g, p = st.compute(params, h, norm=None)
+    assert q == pytest.approx(5.0) and g["a"][0] == pytest.approx(5.0)
+    assert p.shape == (5,)
+    h.free()
+    st.free()
+
+
+def test_load_refuses_a_malformed_sample():
+    """No columns, a scalar column, or ragged rows are named errors, not an
+    IndexError or a silently short sample."""
+    kc, _ = _fixture()
+    st = _stub_stream(kc, _StubBase([["a"]]))
+    with pytest.raises(ValueError, match="no columns"):
+        st.load_data({})
+    with pytest.raises(ValueError, match="per event"):
+        st.load_data({"mass": 1.0})
+    with pytest.raises(ValueError, match="per event"):
+        st.load_data({"mass": np.zeros((4, 1)), "weight": 2.0})
+    with pytest.raises(ValueError, match="rows"):
+        st.load_data({"mass": np.zeros((4, 1)), "weight": np.ones(3)})
+    st.free()
+
+
+def test_describe_and_the_private_name_refusal():
+    kc, _ = _fixture()
+    st = _stub_stream(kc, _StubBase([["a"]]))
+    text = st.describe()
+    assert "chunk_events 2" in text and "rsize 1" in text
+    assert "batch_size n/a" in text          # a pre-built base's is not ours
+    with pytest.raises(AttributeError):
+        st._no_such_private
+    st.free()
+
+
+def test_teardown_of_a_half_built_instance_is_silent():
+    """``free()`` reads ``base`` from ``__dict__`` (so a half-built instance is
+    safe) and ``__del__`` guards it anyway; neither may raise or print."""
+    from tabpwa.backends.streaming import StreamingBackend
+
+    s = object.__new__(StreamingBackend)
+    s.free()                                  # nothing yet: a no-op
+    del s                                     # __del__ -> free() -> no-op
 
 
 def test_a_bad_group_size_is_refused():

@@ -34,6 +34,130 @@ def test_the_tile_formula_reproduces_the_measured_pipe_count(name):
         f"{name}: model {cost.fp64_warp_inst:.2f} vs measured {ref['fp64']:.2f}")
 
 
+def test_the_remaining_constructors_refusals():
+    """The two validations not covered by the incomplete-model test."""
+    with pytest.raises(ValueError, match="stream_bytes"):
+        cm.CostModel(10.0, (1,), stream_bytes=0)
+    with pytest.raises(ValueError, match="chunk_cap"):
+        cm.CostModel(10.0, (1,), chunk_cap=0)
+
+
+def test_an_incomplete_device_answers_none():
+    """A device dict missing a fact must not be guessed at."""
+    cost = cf.s0e_tile_cost(*cf.MEASURED_S0E["prod"]["shape"])
+    assert cost.mev_s({}) is None
+    assert cost.mev_s({"sm": 46}) is None
+    assert cost.mev_s({"sm": 46, "clock_ghz": 2.32}) is None   # no fp64_lanes
+
+
+def test_the_binding_roof_flips_when_the_stream_dominates():
+    """The verdict logic: a kernel that streams far more than it computes must
+    report 'bytes'.  (Every real flat leaf binds on fp64, so this path has no
+    natural fixture — it is exercised with a synthetic cost.)"""
+    cost = cm.CostModel(1.0, (10 ** 9,))          # 8 GB/event, one instruction
+    roof = cost.rate_breakdown(DEV)
+    assert roof["binding"] == "bytes"
+    assert roof["bytes_mev_s"] < roof["fp64_mev_s"]
+
+
+def test_the_record_and_the_repr_carry_the_numbers():
+    cost = cf.s0e_tile_cost(*cf.MEASURED_S0E["prod"]["shape"])
+    rec = cost.as_dict()
+    for k in ("fp64_warp_inst", "allocs", "resident_bytes", "stream_bytes",
+              "fixed_allocs", "cap_allocs", "transient_allocs", "cap", "t0_ns"):
+        assert k in rec, k
+    assert rec["resident_bytes"] == cost.resident_bytes
+    assert f"{cost.fp64_warp_inst:.2f}" in repr(cost)
+
+
+def test_the_balance_point_is_the_roof_crossover():
+    """`DRAM_BW / fp64_inst_rate`: 100.7 B/inst here, 7.4 on a V100 — and a
+    kernel whose intensity sits between them binds the other way on each."""
+    lap = cm.balance_point_bytes_per_inst(46, 2.32, 2, 672.0)
+    v100 = cm.balance_point_bytes_per_inst(80, 1.53, 32, 900.0)
+    assert 95.0 < lap < 105.0 and 7.0 < v100 < 8.0
+    # an intensity of 15 B/inst: arithmetic binds on the laptop, bytes on V100
+    assert 15.0 < lap and 15.0 > v100
+
+
+def test_pick_cap_and_the_empty_shapes_are_refused():
+    """``batch_size <= 0`` means "the default" (50 000), and an empty shape is a
+    named error rather than a divide."""
+    assert cf.pick_cap(0, 1) == 50_000
+    assert cf.pick_cap(10 ** 9, 1) == cf.MAX_CAP          # clamped
+    assert cf.pick_cap(10 ** 9, 17) == (cf.MAX_CAP // 17) * 17
+    assert cf.pick_cap(-5, 17) == (50_000 // 17) * 17   # default, aligned
+    for fn, args in ((cf.s0e_tile_cost, (0, 2, 130, 48, 19)),
+                     (cf.s0e_tile_cost, (26, 0, 130, 48, 19)),
+                     (cf.s0e_tile_cost, (26, 2, 0, 48, 19)),
+                     (cf.ampcache_tile_cost, (0, 2, 48, 19)),
+                     (cf.ampcache_tile_cost, (26, 0, 48, 19))):
+        with pytest.raises(ValueError):
+            fn(*args)
+
+
+def test_device_state_without_libcudart_is_all_none(monkeypatch):
+    """A GPU-less box must get Nones, not an exception (the sampler path)."""
+    import ctypes
+
+    def boom(*a, **k):
+        raise OSError("no libcudart")
+
+    monkeypatch.setattr(ctypes, "CDLL", boom)
+    st = cm.device_state()
+    assert st == {"sm": None, "clock_max_ghz": None, "clock_ghz": None,
+                  "fp64_lanes": None, "dram_gbps": None, "cc": None}
+
+
+def test_an_unintrospectable_constructor_is_treated_as_permissive(monkeypatch):
+    """``inspect.signature`` failing must mean "takes anything", not "takes
+    nothing" (the bug behind F2).  A builtin WITH ``**kw`` covers the permissive
+    answer; an un-introspectable one covers the ``except``."""
+    from tabpwa.backends.streaming import _accepted_kwargs
+    import tabpwa.backends.streaming as mod
+
+    assert _accepted_kwargs(dict) is None            # dict.__init__ has **kwargs
+
+    def boom(*a, **k):
+        raise ValueError("no signature found")
+
+    monkeypatch.setattr(mod.inspect, "signature", boom)
+    assert _accepted_kwargs(dict) is None            # un-introspectable
+
+
+def test_the_roof_needs_a_dram_figure():
+    """No DRAM bandwidth in the device dict -> no bytes roof, not a crash."""
+    cost = cf.s0e_tile_cost(*cf.MEASURED_S0E["prod"]["shape"])
+    roof = cost.rate_breakdown({"sm": 46, "clock_ghz": 2.32, "fp64_lanes": 2})
+    assert roof["bytes_mev_s"] is None and roof["binding"] == "fp64"
+
+
+def test_device_state_survives_a_broken_nvidia_smi(monkeypatch):
+    """``nvidia-smi`` missing/failing must leave the cudart facts intact."""
+    import subprocess
+
+    def boom(*a, **k):
+        raise OSError("no nvidia-smi")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    st = cm.device_state()
+    assert set(st) == {"sm", "clock_max_ghz", "clock_ghz", "fp64_lanes",
+                       "dram_gbps", "cc"}
+    if st["sm"] is not None:            # cudart still answered: the RATED clock
+        assert st["clock_max_ghz"] > 0  # is the fallback (a lower bound)
+        assert st["clock_ghz"] == pytest.approx(
+            st["clock_max_ghz"] * cm.SUSTAINED_FRACTION)
+
+
+def test_device_state_reports_the_fields_or_none():
+    st = cm.device_state()
+    assert set(st) == {"sm", "clock_max_ghz", "clock_ghz", "fp64_lanes",
+                       "dram_gbps", "cc"}
+    assert st["fp64_lanes"] in (None, *cm.FP64_LANES_BY_CC.values())
+    if st["sm"] is not None:
+        assert st["sm"] > 0 and st["clock_max_ghz"] > 0
+
+
 def test_the_lane_quantisation_is_what_makes_two_shapes_cost_the_same():
     """km (2 waves, 10 nnz) and ident (4 waves, 20 nnz) measured the SAME
     79.125 fp64 instructions: both fit one warp in phases A/C and one in D."""
