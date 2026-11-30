@@ -710,3 +710,38 @@ def test_origin_resolves_the_bundled_runtime_from_any_cwd(tmp_path):
     if r2.returncode == 0:
         pytest.skip("this box resolves the soname through the default search "
                     "path; $ORIGIN cannot be isolated here")
+
+
+def test_a_symlinked_kernel_finds_the_runtime_beside_the_real_file(
+        tmp_path, monkeypatch):
+    """`$ORIGIN` follows the name given to dlopen, so the returned path must be a
+    spelling whose OWN directory holds the runtime — in both directions."""
+    import hashlib
+    import json
+
+    real = tmp_path / "real"
+    link = tmp_path / "link"
+    real.mkdir()
+    link.mkdir()
+    (real / "libcuda_x.so").write_bytes(BLOB)
+    (real / "libcudart.so.13").write_bytes(BLOB)
+    __import__("os").symlink(real / "libcuda_x.so", link / "libcuda_x.so")
+    files = {name: {"sha256": hashlib.sha256(BLOB).hexdigest(),
+                    "size": len(BLOB)}
+             for name in ("libcuda_x.so", "libcudart.so.13")}
+    (link / B.MANIFEST_NAME).write_text(json.dumps({
+        "schema": 3, "cudart": "13", "sass": ["sm_120"], "ptx": ["sm_120"],
+        "sources": DIGEST, "libs": ["libcuda_x.so"],
+        "runtime": "libcudart.so.13", "rpath": ["$ORIGIN"], "files": files}))
+    monkeypatch.setattr(B, "SCRIPT_DIR", str(link))
+    monkeypatch.setattr(B, "_sources_digest", lambda: DIGEST)
+    monkeypatch.setattr(B, "_gpu_compute_caps", lambda: ["12.0"])
+    monkeypatch.setattr(B, "_runtime_loads", lambda path: True)
+
+    # the runtime is beside the REAL file: return the realpath
+    assert B.shipped_lib("libcuda_x.so") == os.path.realpath(
+        str(real / "libcuda_x.so"))
+    # the runtime is beside the SYMLINK: return the given name
+    (real / "libcudart.so.13").unlink()
+    (link / "libcudart.so.13").write_bytes(BLOB)
+    assert B.shipped_lib("libcuda_x.so") == str(link / "libcuda_x.so")

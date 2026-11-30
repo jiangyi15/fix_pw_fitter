@@ -47,9 +47,10 @@ from tabpwa._builddirs import build_dir
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 KEY_SCHEMA = "tabpwa-kernel-v2"        # bump to invalidate every cache
 
-#: The manifest a platform wheel ships beside its binaries.  Schema 2 carries
-#: the PTX archs as a LIST and a sha256+size per library (schema 1 had a boolean
-#: and no integrity data; nothing was published under it).
+#: The manifest a platform wheel ships beside its binaries.  Schema 3 requires
+#: ``rpath ["$ORIGIN"]`` and the runtime's own record; 2 added the PTX arch list
+#: and a sha256+size per library; 1 had a boolean and no integrity data.
+#: Nothing was published under 1 or 2, so the bump rejects only our own builds.
 MANIFEST_NAME = ".tabpwa_built.json"
 MANIFEST_SCHEMA = 3
 
@@ -761,7 +762,7 @@ def _blob_ok(path, rec):
         return False
     if st.st_size != rec.get("size"):
         return False
-    key = (path, st.st_mtime_ns, st.st_size)
+    key = (path, st.st_mtime_ns, st.st_size, rec["sha256"])
     if key not in _digest_ok:
         try:
             with open(path, "rb") as fh:
@@ -861,12 +862,7 @@ def shipped_lib(lib_name, manifest=None):
     runtime_name = m.get("runtime") or expected
     if runtime_name != expected:
         return None                     # the manifest disagrees with itself
-    runtime = os.path.join(SCRIPT_DIR, runtime_name)
-    rt_rec = (m.get("files") or {}).get(os.path.basename(runtime)) or {}
-    if not _blob_ok(runtime, rt_rec):
-        return None                     # absent, or not the file it vouches for
-    if not _runtime_loads(runtime):
-        return None                     # present but unusable (its own NEEDED)
+    rt_rec = (m.get("files") or {}).get(runtime_name) or {}
     ptx = m.get("ptx")
     sass = m.get("sass") or ()
     requested = _override_arch
@@ -891,11 +887,14 @@ def shipped_lib(lib_name, manifest=None):
                 return None
         elif not ptx:
             return None                 # cannot verify the arch, no fallback
-    # `$ORIGIN` expands from the name GIVEN to dlopen, so return a spelling
-    # whose own directory holds the runtime (a directory symlink makes both
-    # work; a file-level symlink farm makes only one of them work)
+    # `$ORIGIN` expands from the name GIVEN to dlopen, so pick a spelling whose
+    # OWN directory holds the runtime and vouch for THAT file: the plain name
+    # (the package directory), else the realpath (a symlink farm whose runtime
+    # sits beside the real file).  A runtime reachable through neither is a
+    # refusal, not a guess.
     for cand in (path, os.path.realpath(path)):
-        if os.path.isfile(os.path.join(os.path.dirname(cand), runtime_name)):
+        runtime = os.path.join(os.path.dirname(cand), runtime_name)
+        if _blob_ok(runtime, rt_rec) and _runtime_loads(runtime):
             return cand
     return None
 
