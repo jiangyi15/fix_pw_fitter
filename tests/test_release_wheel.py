@@ -171,3 +171,19 @@ def test_the_release_digest_matches_the_consumer(tmp_path):
     src = pathlib.Path(W.REPO) / "src" / "tabpwa" / "cuda"
     files = {p.name: str(p) for p in sorted(src.glob("kernels_*.cu"))}
     assert W._sources_digest(files) == B._sources_digest()
+
+
+def test_patchelf_removes_an_injected_rpath(tmp_path):
+    """The `--strip-rpath` mechanism (a conda host compiler injects its own)."""
+    W = _script()
+    if not (shutil.which("gcc") and shutil.which("patchelf")
+            and shutil.which("readelf")):
+        pytest.skip("needs gcc, readelf and patchelf")
+    src = tmp_path / "x.c"
+    src.write_text("int f(void){return 1;}\n")
+    lib = tmp_path / "x.so"
+    subprocess.run(["gcc", "-shared", "-fPIC", "-Wl,-rpath,/opt/nope",
+                    "-o", str(lib), str(src)], check=True)
+    assert W.rpath_offenders([str(lib)])
+    subprocess.run(["patchelf", "--remove-rpath", str(lib)], check=True)
+    assert W.rpath_offenders([str(lib)]) == []

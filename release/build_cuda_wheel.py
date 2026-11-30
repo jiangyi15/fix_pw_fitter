@@ -13,7 +13,10 @@ PLATFORM wheel"):
    CLEAN host compiler (``-ccbin``), then refuses to continue if ANY binary the
    wheel would carry has an RPATH or RUNPATH at all — a conda gcc injects
    ``RPATH /home/<user>/miniconda3/envs/.../lib``, measured, and the wheel
-   resolves its runtime by PRELOAD instead;
+   resolves its runtime by PRELOAD instead.  When the toolkit cannot use the
+   system compiler (CUDA 12.9 rejects gcc 15) the conda gcc 14.3 is the
+   supported one; ``--strip-rpath`` then removes its injected RPATH with
+   ``patchelf`` and the refusal still runs afterwards;
 3. copies the toolkit's ``libcudart.so.<major>`` beside the kernels (dynamic
    cudart: a cu12 binary NEEDs ``libcudart.so.12``, which the driver does not
    provide; ``ensure`` PRELOADS it, so the binaries carry no RPATH) and writes
@@ -304,6 +307,11 @@ def build(args):
     every = [os.path.join(stage, n) for n in os.listdir(stage)
              if n.endswith(".so") or n.startswith("libcudart.so.")]
     kernels = [p for p in every if os.path.basename(p).startswith("libcuda_")]
+    if args.strip_rpath:
+        if shutil.which("patchelf") is None:
+            raise SystemExit("--strip-rpath needs patchelf on PATH")
+        for path in kernels:            # the vendored runtime keeps its $ORIGIN
+            subprocess.run(["patchelf", "--remove-rpath", path], check=True)
     bad = (rpath_offenders(kernels)
            + rpath_offenders([p for p in every if p not in kernels],
                              allow={"$ORIGIN"}))
@@ -359,6 +367,10 @@ def main(argv=None):
     ap.add_argument("--out", default="build/cuda_wheel",
                     help="staging project directory")
     ap.add_argument("--wheel-dir", default="dist", help="where the .whl lands")
+    ap.add_argument("--strip-rpath", action="store_true",
+                    help="remove an injected RPATH with patchelf: a conda host "
+                         "compiler adds its own absolute -rpath (needed when the "
+                         "toolkit does not support the system gcc)")
     ap.add_argument("--keep", action="store_true",
                     help="reuse the staging dir instead of clearing it")
     args = ap.parse_args(argv)

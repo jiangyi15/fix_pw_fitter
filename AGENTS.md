@@ -574,7 +574,12 @@ builder's paths (`/home/.../envs/x/lib`, measured) nor a pinned loader
 decision.  The one allowed entry is the VENDORED `libcudart`, which NVIDIA ships
 with `$ORIGIN` (measured; relocatable), and it is checked too.  It
 builds with `-ccbin /usr/bin/g++` because a conda gcc injects that absolute
-RPATH, and the runtime is chosen by a SEARCH PATH and then **PRELOADED** by
+RPATH.  When the toolkit cannot use the system compiler at all (CUDA 12.9
+rejects gcc 15, and `-allow-unsupported-compiler` does not help — the host
+side fails on libstdc++ 15's headers) the conda gcc 14.3 is the supported
+one, and `--strip-rpath` removes its injected RPATH with `patchelf` after the
+build; the refusal above still runs, so a remaining entry is still an error.
+The runtime is chosen by a SEARCH PATH and then **PRELOADED** by
 `ensure` (`ctypes.CDLL(path, RTLD_GLOBAL)`) before the first kernel `dlopen`,
 so the loader satisfies the kernels' `NEEDED` soname: `TABPWA_CUDART` (a file
 or a directory) → the SYSTEM runtime (`ctypes.util.find_library`, which honours
