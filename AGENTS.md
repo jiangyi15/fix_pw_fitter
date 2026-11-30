@@ -537,8 +537,8 @@ The BUILD KEY cannot validate a shipped binary (it names the BUILDER's nvcc),
 so the manifest is its own provenance record and `ensure` resolves in THREE
 steps: a local build whose key matches (a native binary, so it wins), then a
 shipped binary this box can run, then a build.  "Can run" means the source
-digest matches (a shipped binary cannot outlive its sources), the cudart major
-is loadable (bundled here or in the system), and the device's SM is in `sass`
+digest matches (a shipped binary cannot outlive its sources), the runtime the
+manifest names is present beside it, and the device's SM is in `sass`
 or a `ptx` VIRTUAL ARCH is <= it (JIT is forward-only: a `compute_120` image
 must be refused on `sm_86`, which a boolean could not express — that is what a
 per-SM wheel would need).  `is_current` checks the LOCAL build first
@@ -557,9 +557,8 @@ measured failure:
   invariant `_arch_signature` protects for local builds;
 * a manifest entry is accepted only if the file matches its recorded **size and
   sha256** (a 4-byte magic cannot tell a truncated copy from a whole one —
-  measured) and its runtime actually LOADS (a present but unloadable
-  `libcudart` is refused here, not left to a cffi error per kernel).  The
-  preload memo is per MAJOR: a cu12 registration cannot satisfy a cu13 kernel.
+  measured) and the runtime the manifest names is present beside it; `$ORIGIN`
+  finds it, so nothing is preloaded and nothing is searched for.
 * the source digest is recomputed per call (2.5 ms over the 40 sources), so an
   edited kernel invalidates a shipped set instead of being frozen at import.
 
@@ -569,35 +568,22 @@ wheels): it checks the toolkit really is the requested major, stages
 (cu12 only), T4 `sm_75`, A100 `sm_80`, RTX `sm_86/89`, H100 `sm_90`, B100
 `sm_100`, Blackwell `sm_120/121`; cu13 cannot emit `sm_70`, and 12.8 is the
 first with `sm_120` — with `TABPWA_CUDA_PTX=1`, and
-REFUSES any RPATH/RUNPATH on the KERNELS — the artifact must carry neither the
-builder's paths (`/home/.../envs/x/lib`, measured) nor a pinned loader
-decision.  The one allowed entry is the VENDORED `libcudart`, which NVIDIA ships
-with `$ORIGIN` (measured; relocatable), and it is checked too.  It
-builds with `-ccbin /usr/bin/g++` because a conda gcc injects that absolute
-RPATH.  When the toolkit cannot use the system compiler at all (CUDA 12.9
-rejects gcc 15, and `-allow-unsupported-compiler` does not help — the host
-side fails on libstdc++ 15's headers) the conda gcc 14.3 is the supported
-one, and `--strip-rpath` removes its injected RPATH with `patchelf` after the
-build; the refusal above still runs, so a remaining entry is still an error.
-The runtime is chosen by a SEARCH PATH and then **PRELOADED** by
-`ensure` (`ctypes.CDLL(path, RTLD_GLOBAL)`) before the first kernel `dlopen`,
-so the loader satisfies the kernels' `NEEDED` soname: `TABPWA_CUDART` (a file
-or a directory) → the SYSTEM runtime (`ctypes.util.find_library`, which honours
-ldconfig/`LD_LIBRARY_PATH`/a toolkit) → the official
-`nvidia-cuda-runtime-cu<major>` pip wheel
-(`site-packages/nvidia/cuda_runtime/lib`) → the copy bundled beside the
-kernels.  The MAJOR must match (a cu12 runtime cannot satisfy a cu13 build); a
-system copy is preferred so a centrally patched runtime is used, and
-`TABPWA_CUDART` pins one — including the bundled file, which is the right
-answer when that system copy is OLDER than the toolkit the wheel was built
-with, since a symbol added after it then surfaces as a `dlopen` error.  Measured: PyPI has real
-`nvidia-cuda-runtime-cu12` wheels (12.9.79 = 3.49 MB) but only placeholders
-for `-cu13`, so the BUNDLE is what makes the cu13 wheel work.  A library
-cannot use `LD_LIBRARY_PATH` (glibc reads it once at process start); `ldd` on
-a no-RPATH kernel reports `libcudart.so.13 => not found` while the same
-`dlopen` succeeds after the preload (this conda python's own
-`DT_RPATH $ORIGIN/../lib` hides that here; a system python has no such path,
-so the preload is required, not incidental).
+gives every kernel exactly ONE RPATH entry, **`$ORIGIN`**, with `patchelf`
+(which REPLACES whatever the compiler injected — a conda gcc adds its own
+absolute `-rpath`, measured).  `$ORIGIN` is not a path: the loader expands it
+from the kernel's own location at LOAD time, so the bundled `libcudart` is found
+next to the kernel at any cwd and on any machine, and a system copy is only
+reached if the wheel's own file is missing (which `shipped_lib` refuses up
+front).  `RPATH=""` is NOT that — an empty entry means the CURRENT WORKING
+DIRECTORY (measured: a kernel with an empty rpath fails from `/tmp` while its
+runtime sits beside it, and loads once the runtime is in `/tmp`), so it is
+non-deterministic and a known hijack vector.  It builds with `-ccbin
+/usr/bin/g++` where the toolkit supports it; when it cannot (CUDA 12.9 rejects
+gcc 15, and `-allow-unsupported-compiler` then fails on libstdc++ 15 headers)
+the conda gcc 14.3 is used and patchelf normalises both toolchains to the same
+one entry.  No search path, no preload, no `TABPWA_CUDART` — a library could not
+resolve the runtime itself (`LD_LIBRARY_PATH` is read once at process start),
+which is exactly what the RPATH is for.
 Then it writes the manifest and runs `pip wheel`
 on a project that owns `tabpwa.cuda` only.  `_build_one` passes the source by
 NAME with the package as cwd, because `__FILE__` (every kernel's

@@ -392,7 +392,6 @@ def _shipped(tmp_path, monkeypatch, *, libs=("libcuda_x.so",),
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: DIGEST)
     monkeypatch.setattr(B, "_gpu_compute_caps", lambda: list(caps))
-    monkeypatch.setattr(B, "_preload_cudart", lambda major: True)
 
 
 def test_a_shipped_binary_is_used_without_nvcc(tmp_path, monkeypatch):
@@ -462,20 +461,14 @@ def test_a_truncated_or_non_elf_shipped_binary_is_refused(tmp_path, monkeypatch)
     assert B.shipped_lib("libcuda_x.so") is None
 
 
-def test_a_shipped_binary_needs_a_loadable_cudart(tmp_path, monkeypatch):
-    """A cu12 binary on a box with no libcudart.so.12 is refused here, not at
-    dlopen."""
+def test_a_shipped_binary_needs_its_bundled_runtime(tmp_path, monkeypatch):
+    """$ORIGIN finds the runtime NEXT TO the kernel, so an incomplete wheel (the
+    manifest names a major the directory does not carry) must be refused."""
     _shipped(tmp_path, monkeypatch, cudart="99")
     assert B.shipped_lib("libcuda_x.so") is None
 
 
-def test_a_shipped_binary_is_refused_when_its_runtime_will_not_load(
-        tmp_path, monkeypatch):
-    """Present but unloadable (wrong bitness, too-new glibc, a corrupt bundle) is
-    refused here, not left to an opaque cffi error per kernel."""
-    _shipped(tmp_path, monkeypatch)
-    monkeypatch.setattr(B, "_preload_cudart", lambda major: False)
-    assert B.shipped_lib("libcuda_x.so") is None
+
 
 
 def test_a_shipped_binary_cannot_outlive_its_sources(tmp_path, monkeypatch):
@@ -505,73 +498,16 @@ def test_is_current_sees_a_shipped_binary(tmp_path, monkeypatch):
     assert B.is_current("kernels_x.cu", "libcuda_x.so") is False
 
 
-def test_a_shipped_binary_preloads_its_bundled_cudart(tmp_path, monkeypatch):
-    """The artifact has NO RPATH, so the bundled runtime must be REGISTERED
-    before the kernel is dlopen'd — otherwise the loader cannot satisfy the
-    kernels' NEEDED soname."""
-    _shipped(tmp_path, monkeypatch)
-    calls = []
-    monkeypatch.setattr(B, "_preload_cudart",
-                        lambda major: calls.append(major) or True)
-    assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
-    assert calls == ["13"]
 
 
-def test_the_preload_tolerates_an_absent_or_unloadable_runtime(
-        tmp_path, monkeypatch):
-    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
-    monkeypatch.setattr(B, "_cudart_loaded", {})
-    monkeypatch.delenv("TABPWA_CUDART", raising=False)
-    monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: None)
-    monkeypatch.setattr("ctypes.util.find_library", lambda name: None)
-    B._preload_cudart("13")                       # absent: a silent no-op
-    assert B._cudart_loaded == {}
-    (tmp_path / "libcudart.so.13").write_bytes(b"not an ELF")
-    B._preload_cudart("13")                       # unloadable: no raise
-    assert B._cudart_loaded == {}                 # a later call may retry
 
 
-def test_an_unusable_pin_is_reported_once(tmp_path, monkeypatch, capsys):
-    monkeypatch.delenv("TABPWA_CUDART", raising=False)
-    monkeypatch.setattr(B, "_pin_warned", False)
-    monkeypatch.setattr("ctypes.util.find_library", lambda name: None)
-    monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: None)
-    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
-    monkeypatch.setenv("TABPWA_CUDART", str(tmp_path / "nope.so.13"))
-    assert B.find_cudart("13") is None
-    assert B.find_cudart("13") is None
-    assert capsys.readouterr().err.count("TABPWA_CUDART") == 1
 
 
-def test_the_cudart_search_path_order(tmp_path, monkeypatch):
-    """env pin > system > nvidia pip wheel > bundled."""
-    monkeypatch.delenv("TABPWA_CUDART", raising=False)
-    monkeypatch.setattr("ctypes.util.find_library", lambda name: None)
-    monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: None)
-    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
-    assert B.find_cudart("13") is None                    # nothing anywhere
-    (tmp_path / "libcudart.so.13").write_bytes(b"#bundle")
-    assert B.find_cudart("13") == str(tmp_path / "libcudart.so.13")
 
-    pip = tmp_path / "nvidia" / "cuda_runtime" / "lib"
-    pip.mkdir(parents=True)
-    (pip / "libcudart.so.13").write_bytes(b"#pip")
-    monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: str(pip))
-    assert B.find_cudart("13") == str(pip / "libcudart.so.13")   # beats bundle
 
-    monkeypatch.setattr("ctypes.util.find_library",
-                        lambda name: "libcudart.so.13")
-    assert B.find_cudart("13") == "libcudart.so.13"               # beats pip
-    assert B.find_cudart("12") is None            # a cu12 runtime is not cu13
 
-    pin = tmp_path / "pinned"; pin.mkdir()
-    (pin / "libcudart.so.13").write_bytes(b"#pin")
-    monkeypatch.setenv("TABPWA_CUDART", str(pin))
-    assert B.find_cudart("13") == str(pin / "libcudart.so.13")    # beats system
-    # ... but a pinned FILE of another major is REFUSED, not silently replaced
-    (pin / "libcudart.so.12").write_bytes(b"#cu12")
-    monkeypatch.setenv("TABPWA_CUDART", str(pin / "libcudart.so.12"))
-    assert B.find_cudart("13") is None
+
 
 
 def test_without_a_binary_or_nvcc_the_failure_names_the_wheel(
@@ -615,57 +551,7 @@ def test_the_compile_uses_a_relative_source_path(monkeypatch):
 
 # ── the release mechanism end to end (no nvcc needed) ──────────────
 
-def test_a_preloaded_runtime_satisfies_a_no_rpath_binary(tmp_path):
-    """A stub that NEEDs ``libcudart`` and carries NO RPATH loads only after the
-    runtime is preloaded — the whole reason the wheel can ship no RPATH.
 
-    It runs in the SYSTEM python: a conda interpreter's own
-    ``DT_RPATH $ORIGIN/../lib`` applies to every dlopen in its process and would
-    hide the failure (measured).
-    """
-    sys_py = "/usr/bin/python3"
-    if not os.path.exists(sys_py) or not os.path.exists("/usr/bin/gcc"):
-        pytest.skip("needs a system python3 and gcc")
-    found = [(m, B.find_cudart(m)) for m in ("13", "12")]
-    found = [(m, p) for m, p in found if p and os.path.isfile(p)]
-    if not found:
-        pytest.skip("no libcudart on this box to link against")
-    major, cudart = found[0]
-    want = "libcudart.so.%s" % major
-
-    src = tmp_path / "x.c"
-    src.write_text("extern int cudaGetDeviceCount(int *);\n"
-                   "int probe(void){int n = 0; cudaGetDeviceCount(&n); return n;}\n")
-    lib = tmp_path / "libx.so"
-    subprocess.run(["/usr/bin/gcc", "-shared", "-fPIC", "-o", str(lib),
-                    str(src), "-L", os.path.dirname(cudart),
-                    "-l:" + want], check=True)
-    dyn = subprocess.run(["readelf", "-d", str(lib)],
-                         capture_output=True, text=True).stdout
-    assert want in dyn
-    assert "RPATH" not in dyn and "RUNPATH" not in dyn
-
-    code = ("import ctypes, sys\n"
-            "lib, rt = sys.argv[1], sys.argv[2]\n"
-            "try:\n"
-            "    ctypes.CDLL(lib)\n"
-            "    print('loaded-without-preload')\n"
-            "except OSError:\n"
-            "    print('failed-without-preload')\n"
-            "ctypes.CDLL(rt, mode=ctypes.RTLD_GLOBAL)\n"
-            "h = ctypes.CDLL(lib)\n"
-            "h.probe.restype = ctypes.c_int\n"
-            "print('probe', h.probe())\n")
-    # a scrubbed environment: nothing may hand the child the runtime
-    child_env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
-    r = subprocess.run([sys_py, "-c", code, str(lib), os.path.realpath(cudart)],
-                       capture_output=True, text=True, timeout=120,
-                       env=child_env)
-    assert r.returncode == 0, r.stderr[-1500:]
-    if "loaded-without-preload" in r.stdout:
-        pytest.skip("this box's loader already resolves " + want)
-    assert "failed-without-preload" in r.stdout, r.stdout
-    assert "probe" in r.stdout, r.stdout
 
 
 def test_a_manifest_package_builds_outside_itself(tmp_path, monkeypatch):
@@ -721,22 +607,48 @@ def test_a_local_build_wins_over_a_shipped_one(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "_hash_path",
                         lambda src, tag=None: str(build / "kernels_x.cu.hash"))
     monkeypatch.setattr(B, "_build_key", lambda *a, **k: "K")
-    monkeypatch.setattr(B, "_preload_cudart", lambda major: True)
     monkeypatch.setattr(B, "find_nvcc", lambda: None)
     assert B.ensure("kernels_x.cu", "libcuda_x.so") == str(local)
 
 
-def test_the_preload_is_per_major(tmp_path, monkeypatch):
-    """A cu12 registration cannot satisfy a cu13 kernel: the loader matches the
-    SONAME, so the memo must be keyed by major."""
-    real = "/usr/lib/x86_64-linux-gnu/libm.so.6"          # any loadable ELF
-    if not os.path.exists(real):
-        pytest.skip("no libm to stand in for a runtime")
-    bad = tmp_path / "bad.so"
-    bad.write_bytes(b"junk")
-    monkeypatch.setattr(B, "_cudart_loaded", {})
-    monkeypatch.setattr(B, "find_cudart",
-                        lambda m: real if m == "12" else str(bad))
-    assert B._preload_cudart("12") is True
-    assert B._preload_cudart("13") is False
-    assert B._preload_cudart("12") is True
+
+
+
+# ── the wheel's runtime mechanism end to end (no nvcc) ─────────────
+
+def test_origin_resolves_the_bundled_runtime_from_any_cwd(tmp_path):
+    """A stub with RPATH ``$ORIGIN`` and its runtime beside it loads from ANY
+    working directory, with no preload and no LD_LIBRARY_PATH — the mechanism the
+    wheel relies on (an EMPTY rpath would search the cwd instead, measured)."""
+    import ctypes.util
+    import shutil
+
+    sys_py = "/usr/bin/python3"
+    if not os.path.exists(sys_py) or not os.path.exists("/usr/bin/gcc"):
+        pytest.skip("needs a system python3 and gcc")
+    found = ctypes.util.find_library("cudart")
+    if not found or not os.path.isfile(found):
+        pytest.skip("no filesystem libcudart to link against")
+    runtime = os.path.realpath(found)
+    soname = ".".join(os.path.basename(runtime).split(".")[:3])   # .so.<major>
+    src = tmp_path / "x.c"
+    src.write_text("extern int cudaGetDeviceCount(int *);\n"
+                   "int probe(void){int n = 0; cudaGetDeviceCount(&n); return n;}\n")
+    lib = tmp_path / "libx.so"
+    subprocess.run(["/usr/bin/gcc", "-shared", "-fPIC",
+                    "-Wl,-rpath,$ORIGIN", "-o", str(lib), str(src),
+                    "-L", os.path.dirname(runtime), "-l:" + soname], check=True)
+    shutil.copyfile(runtime, tmp_path / soname)      # beside the kernel
+    dyn = subprocess.run(["readelf", "-d", str(lib)],
+                         capture_output=True, text=True).stdout
+    assert "$ORIGIN" in dyn and "libcudart" in dyn
+
+    code = ("import ctypes, sys\n"
+            "h = ctypes.CDLL(sys.argv[1])\n"
+            "h.probe.restype = ctypes.c_int\n"
+            "print('probe', h.probe())\n")
+    r = subprocess.run([sys_py, "-c", code, str(lib)], capture_output=True,
+                       text=True, timeout=120, cwd="/tmp",
+                       env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert r.returncode == 0, r.stderr[-1500:]
+    assert "probe" in r.stdout, r.stdout

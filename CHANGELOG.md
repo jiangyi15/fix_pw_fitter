@@ -23,11 +23,11 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   sources (a `tabpwa-cuda` platform wheel) over compiling, via a manifest
   (`.tabpwa_built.json`: source digest, cudart major, SASS archs + the PTX
   virtual archs, so a wheel built for one SM is refused on an older one).  The
-  wheel carries its own `libcudart.so.<major>` and PRELOADS it, so the
-  binaries carry no RPATH.  The runtime is resolved on a search path —
-  `TABPWA_CUDART`, the system copy, the `nvidia-cuda-runtime-cu<major>` pip
-  wheel, then the bundled file — with the CUDA major checked, so an installed
-  toolkit or PyTorch runtime is reused instead of duplicated.  A
+  wheel carries its own `libcudart.so.<major>` and finds it with **RPATH
+  `$ORIGIN`** — one entry on every kernel, expanded by the loader from the
+  kernel's own location, so the runtime is next to it at any cwd and on any
+  machine.  An EMPTY rpath is not the same thing: it searches the working
+  directory (measured), which is non-deterministic and a hijack vector.  A
   local build whose key matches still wins (it is native); an incompatible
   or absent manifest falls back to the source build, and with neither a
   shipped binary nor `nvcc` the failure now says what to install.  No binary
@@ -333,8 +333,7 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   vendored `libcudart` is now covered by the RPATH check (its own `$ORIGIN` is
   the one allowed entry), and the manifest is schema 2 with a sha256+size per
   library, so a truncated copy is refused by CONTENT rather than by a 4-byte
-  magic.  The preload memo is keyed by CUDA major (a cu12 registration cannot
-  satisfy a cu13 kernel), `--arch compute_86` is accepted, the expected library
+  magic.  `--arch compute_86` is accepted, the expected library
   set comes from the sources (a `--keep` leftover cannot ship), a missing
   `readelf` is an error rather than 'no RPATH', `TABPWA_ARCH` is honoured as
   the diagnostics always claimed, and the release digest is parity-gated
@@ -346,8 +345,7 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   must be an ELF and its runtime must actually LOAD; an explicit `--arch`
   requires that SASS in the set (PTX is not a substitute); the source digest is
   no longer cached, so an edited kernel invalidates the wheel; `is_current`
-  checks the local build before the shipped one, as `ensure` resolves; and an
-  unusable `TABPWA_CUDART` says so once instead of silently blaming the wheel.
+  checks the local build before the shipped one, as `ensure` resolves.
   `release/build_cuda_wheel.py` also refuses an `--out` it would delete,
   ignores an ambient `TABPWA_NVCC_FLAGS*` (a developer's A/B knob must not
   become a published wheel), refuses to package a `tabpwa` imported from

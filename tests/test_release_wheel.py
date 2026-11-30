@@ -83,7 +83,6 @@ def test_the_manifest_is_what_ensure_reads(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: "dg")
     monkeypatch.setattr(B, "_gpu_compute_caps", lambda: ["12.0"])
-    monkeypatch.setattr(B, "_preload_cudart", lambda major: True)
     assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
 
 
@@ -173,8 +172,10 @@ def test_the_release_digest_matches_the_consumer(tmp_path):
     assert W._sources_digest(files) == B._sources_digest()
 
 
-def test_patchelf_removes_an_injected_rpath(tmp_path):
-    """The `--strip-rpath` mechanism (a conda host compiler injects its own)."""
+def test_patchelf_sets_origin_and_nothing_else(tmp_path):
+    """The wheel's contract for a kernel: exactly one RPATH entry, `$ORIGIN`.
+    patchelf REPLACES what the compiler injected (a conda gcc adds its own
+    absolute one)."""
     W = _script()
     if not (shutil.which("gcc") and shutil.which("patchelf")
             and shutil.which("readelf")):
@@ -184,6 +185,8 @@ def test_patchelf_removes_an_injected_rpath(tmp_path):
     lib = tmp_path / "x.so"
     subprocess.run(["gcc", "-shared", "-fPIC", "-Wl,-rpath,/opt/nope",
                     "-o", str(lib), str(src)], check=True)
-    assert W.rpath_offenders([str(lib)])
-    subprocess.run(["patchelf", "--remove-rpath", str(lib)], check=True)
-    assert W.rpath_offenders([str(lib)]) == []
+    assert W.rpath_entries(str(lib)) == ["/opt/nope"]
+    subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(lib)], check=True)
+    assert W.rpath_entries(str(lib)) == ["$ORIGIN"]
+    assert W.rpath_offenders([str(lib)], allow={"$ORIGIN"}) == []
+    assert W.rpath_offenders([str(lib)]) == [(str(lib), "$ORIGIN")]

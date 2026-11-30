@@ -10,13 +10,13 @@ PLATFORM wheel"):
    requested arch (cu13 cannot emit ``sm_70``; cu12 before 12.8 cannot emit
    ``sm_120``), and picks the default arch set from what it finds;
 2. compiles every kernel into ``<proj>/src/tabpwa/cuda`` with PTX enabled and a
-   CLEAN host compiler (``-ccbin``), then refuses to continue if ANY binary the
-   wheel would carry has an RPATH or RUNPATH at all — a conda gcc injects
-   ``RPATH /home/<user>/miniconda3/envs/.../lib``, measured, and the wheel
-   resolves its runtime by PRELOAD instead.  When the toolkit cannot use the
-   system compiler (CUDA 12.9 rejects gcc 15) the conda gcc 14.3 is the
-   supported one; ``--strip-rpath`` then removes its injected RPATH with
-   ``patchelf`` and the refusal still runs afterwards;
+   ``-ccbin`` host compiler, then gives EVERY kernel ``RPATH $ORIGIN`` with
+   ``patchelf`` — the loader then finds the bundled ``libcudart`` next to the
+   kernel, at any cwd and on any machine.  ``patchelf --set-rpath`` REPLACES
+   whatever the compiler injected (a conda gcc adds its own absolute
+   ``-rpath``, measured; CUDA 12.9 cannot use the system gcc 15, so its builds
+   use the conda gcc 14.3), and the check afterwards requires exactly one
+   entry, ``$ORIGIN``;
 3. copies the toolkit's ``libcudart.so.<major>`` beside the kernels (dynamic
    cudart: a cu12 binary NEEDs ``libcudart.so.12``, which the driver does not
    provide; ``ensure`` PRELOADS it, so the binaries carry no RPATH) and writes
@@ -164,9 +164,29 @@ _RPATH = re.compile(r"\((?:RPATH|RUNPATH)\)\s+Library (?:run)?[Rr]?path: "
                    r"\[([^\]]*)\]")
 
 
+def rpath_entries(path):
+    """The RPATH/RUNPATH entries of *path* (an empty list when it has none)."""
+    env = dict(os.environ, LC_ALL="C")      # the wording is localised otherwise
+    try:
+        r = subprocess.run(["readelf", "-d", path], capture_output=True,
+                           text=True, env=env)
+    except FileNotFoundError:
+        raise RuntimeError("readelf not found — install binutils; the "
+                           "RPATH invariant cannot be verified") from None
+    if r.returncode != 0:
+        # a probe that did not answer is NOT "no RPATH" (same rule the GPU
+        # probe applies to nvidia-smi)
+        raise RuntimeError(f"readelf -d {path} failed: "
+                           f"{(r.stderr or r.stdout).strip()[:200]}")
+    for line in r.stdout.splitlines():
+        m = _RPATH.search(line)
+        if m:
+            return [x for x in m.group(1).split(":") if x]
+    return []
+
+
 def rpath_offenders(paths, allow=()):
-    """``(path, rpath)`` for every binary with an RPATH/RUNPATH entry not in
-    *allow*.
+    """``(path, entry)`` for every RPATH/RUNPATH entry not in *allow*.
 
     The artifact carries none: an RPATH holds the BUILDER's paths, so it either
     breaks on another machine (conda's ``/home/.../envs/x/lib``, measured) or
@@ -174,25 +194,10 @@ def rpath_offenders(paths, allow=()):
     the LOADER should not have to make — the bundled runtime is preloaded).
     """
     bad = []
-    env = dict(os.environ, LC_ALL="C")      # the wording is localised otherwise
     for p in paths:
-        try:
-            r = subprocess.run(["readelf", "-d", p], capture_output=True,
-                               text=True, env=env)
-        except FileNotFoundError:
-            raise RuntimeError("readelf not found — install binutils; the "
-                               "no-RPATH invariant cannot be verified") from None
-        if r.returncode != 0:
-            # a probe that did not answer is NOT "no RPATH" (same rule the GPU
-            # probe applies to nvidia-smi)
-            raise RuntimeError(f"readelf -d {p} failed: "
-                               f"{(r.stderr or r.stdout).strip()[:200]}")
-        for line in r.stdout.splitlines():
-            m = _RPATH.search(line)
-            if m:
-                rest = [x for x in m.group(1).split(":") if x not in allow]
-                if rest:
-                    bad.append((p, ":".join(rest)))
+        for entry in rpath_entries(p):
+            if entry not in allow:
+                bad.append((p, entry))
     return bad
 
 
@@ -224,10 +229,10 @@ def build(args):
                  if k == "TABPWA_NVCC_FLAGS"
                  or k.startswith("TABPWA_NVCC_FLAGS_")]:
         del os.environ[name]
-    # NO RPATH of any kind: an RPATH holds the builder's paths, and the
-    # bundled libcudart is PRELOADED by `ensure` instead (see
-    # `tabpwa.cuda.build._preload_cudart`).  The clean host compiler matters
-    # because a conda gcc injects its own absolute -rpath.
+    # The kernels end up with exactly ONE RPATH entry, `$ORIGIN` (set with
+    # patchelf after the build), so the loader finds the bundled libcudart
+    # beside them.  The host compiler still matters: a conda gcc injects its own
+    # absolute -rpath, which patchelf then REPLACES.
     flags = ""
     if args.ccbin:
         flags = f"-ccbin {args.ccbin} {flags}"
@@ -307,20 +312,30 @@ def build(args):
     every = [os.path.join(stage, n) for n in os.listdir(stage)
              if n.endswith(".so") or n.startswith("libcudart.so.")]
     kernels = [p for p in every if os.path.basename(p).startswith("libcuda_")]
-    if args.strip_rpath:
-        if shutil.which("patchelf") is None:
-            raise SystemExit("--strip-rpath needs patchelf on PATH")
-        for path in kernels:            # the vendored runtime keeps its $ORIGIN
-            subprocess.run(["patchelf", "--remove-rpath", path], check=True)
-    bad = (rpath_offenders(kernels)
-           + rpath_offenders([p for p in every if p not in kernels],
-                             allow={"$ORIGIN"}))
+    # the kernels locate the bundled runtime with RPATH $ORIGIN — "next to me",
+    # resolved at LOAD time from the object's own path, never a build path.
+    # patchelf REPLACES whatever the host compiler injected (a conda gcc adds
+    # its own absolute -rpath), so both toolchains end up identical.
+    if shutil.which("patchelf") is None:
+        raise SystemExit("patchelf is required to set RPATH $ORIGIN "
+                         "(conda install patchelf)")
+    for path in kernels:
+        subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", path], check=True)
+    wrong = []
+    for path in kernels:                # one readelf per kernel
+        entries = rpath_entries(path)
+        if entries != ["$ORIGIN"]:
+            wrong.append((path, entries))
+    for path in [p for p in every if p not in kernels]:
+        extra = [e for e in rpath_entries(path) if e != "$ORIGIN"]
+        if extra:
+            wrong.append((path, extra))
+    bad = wrong
     if bad:
         raise SystemExit(
-            "RPATH in the build (the wheel ships none): "
-            + "; ".join(f"{os.path.basename(p)} -> {r}" for p, r in bad[:3])
-            + " — a conda gcc adds its own; build with --ccbin /usr/bin/g++, "
-              "or strip it with patchelf --remove-rpath")
+            "RPATH is wrong (a kernel must carry exactly $ORIGIN, the vendored "
+            "runtime at most $ORIGIN): "
+            + "; ".join(f"{os.path.basename(p)} -> {r}" for p, r in bad[:3]))
 
     files = {}
     for name in libs:
@@ -367,10 +382,6 @@ def main(argv=None):
     ap.add_argument("--out", default="build/cuda_wheel",
                     help="staging project directory")
     ap.add_argument("--wheel-dir", default="dist", help="where the .whl lands")
-    ap.add_argument("--strip-rpath", action="store_true",
-                    help="remove an injected RPATH with patchelf: a conda host "
-                         "compiler adds its own absolute -rpath (needed when the "
-                         "toolkit does not support the system gcc)")
     ap.add_argument("--keep", action="store_true",
                     help="reuse the staging dir instead of clearing it")
     args = ap.parse_args(argv)

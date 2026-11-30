@@ -25,8 +25,10 @@ leave it unset for the plain names.
 The default is **incremental**, and there are THREE ways a kernel can be ready:
 a LOCAL build whose build key matches (source, target arch, tag, nvcc version,
 flags, schema) — native, so it wins; a binary SHIPPED beside the sources by a
-platform wheel, used when this box can run it (source digest, runtime major,
-SASS for the device or a ``ptx`` arch <= it); otherwise a compile.  Nothing
+platform wheel, used when this box can run it (source digest + per-file sha256,
+the bundled runtime present, SASS for the device or a ``ptx`` arch <= it, and
+``RPATH $ORIGIN`` finding that runtime next to the kernel); otherwise a
+compile.  Nothing
 changed and nothing shipped still costs milliseconds; ``--force`` rebuilds
 unconditionally.  A package that carries a manifest is never built into in
 place — the cache is used, so a wheel's own files are not overwritten.
@@ -534,10 +536,7 @@ def _nvcc_version(nvcc):
     return _nvcc_versions[key]
 
 
-def _toolkit_major():
-    """The CUDA major the local toolkit links (``None`` without nvcc)."""
-    nvcc = find_nvcc()
-    return _nvcc_version(nvcc)[1] if nvcc else None
+
 
 
 def _build_key(src_name, tag, nvcc):
@@ -690,7 +689,6 @@ def ensure(src_name, lib_name, force=False):
             # a LOCAL build wins: it was compiled for this machine's SM
             if (stored is not None
                     and stored == _build_key(src_name, tag, nvcc)):
-                _preload_cudart(_toolkit_major())
                 return lib_path
         shipped = shipped_lib(lib_file_name(lib_name, tag))
         if shipped is not None:
@@ -708,7 +706,6 @@ def ensure(src_name, lib_name, force=False):
     os.makedirs(BUILD_DIR, exist_ok=True)   # a cache dir may not exist yet
     if _build_one(src_name, lib_path):
         open(hash_path, 'w').write(_build_key(src_name, tag, nvcc))
-        _preload_cudart(_toolkit_major())
         return lib_path
     return None
 
@@ -783,142 +780,35 @@ def _ptx_covers(ptx, sm):
     return False
 
 
-def _soname_ok(value, want):
-    """Does *value* (a path, a symlink or a bare soname) name *want*?"""
-    text = os.path.basename(str(value))
-    if text == want or text.startswith(want + "."):
-        return True
-    try:
-        resolved = os.path.basename(os.path.realpath(str(value)))
-    except OSError:
-        return False
-    return resolved == want or resolved.startswith(want + ".")
 
 
-def _cudart_in(directory, major):
-    if not directory:
-        return None
-    path = os.path.join(directory, "libcudart.so.%s" % major)
-    return path if os.path.isfile(path) else None
 
 
-def _nvidia_cudart_dir():
-    """``site-packages/nvidia/cuda_runtime/lib`` (the official pip runtime)."""
-    try:
-        import importlib.util
-        spec = importlib.util.find_spec("nvidia.cuda_runtime")
-    except (ImportError, ValueError):
-        return None
-    if spec is None or not spec.submodule_search_locations:
-        return None
-    return os.path.join(list(spec.submodule_search_locations)[0], "lib")
 
 
-def _warn_bad_pin(pinned, want, why):
-    """Say ONCE that ``TABPWA_CUDART`` cannot be honoured (40 kernels would
-    otherwise repeat it)."""
-    global _pin_warned
-    if not _pin_warned:
-        print(f"tabpwa CUDA: TABPWA_CUDART={pinned} is unusable ({why}: need "
-              f"{want}) — refusing the pin", file=sys.stderr)
-        _pin_warned = True
 
 
-def find_cudart(major):
-    """The ``libcudart.so.<major>`` to use, in SEARCH ORDER, or ``None``.
-
-    1. ``TABPWA_CUDART`` — a file, or a directory holding the soname;
-    2. the SYSTEM runtime the loader already knows (``ctypes.util.find_library``
-       honours ``LD_LIBRARY_PATH``/ldconfig, so a toolkit install is used);
-    3. the official ``nvidia-cuda-runtime-cu<major>`` pip wheel;
-    4. the copy bundled beside the kernels (a ``tabpwa-cuda`` wheel).
-
-    The MAJOR must match: a cu12 runtime cannot satisfy a cu13 build, and a
-    kernel must not be handed a runtime of another major.  A system copy is
-    preferred over the bundle so a centrally patched/updated runtime is used
-    (the kernels only call long-stable runtime entry points); ``TABPWA_CUDART``
-    pins an exact file when determinism matters more.
-    """
-    global _pin_warned
-    if not major:
-        return None
-    want = "libcudart.so.%s" % major
-    pinned = os.environ.get("TABPWA_CUDART")
-    if pinned:
-        path = os.path.expanduser(pinned)
-        if os.path.isdir(path):
-            path = os.path.join(path, want)
-        if not os.path.isfile(path):
-            _warn_bad_pin(pinned, want, "no such file")
-            return None
-        # a pinned FILE must be the right MAJOR: resolve the soname symlink and
-        # check it, or a cu12 file would be handed to a cu13 kernel
-        if not _soname_ok(path, want):
-            _warn_bad_pin(path, want, "different major")
-            return None                 # an explicit pin is not silently
-        return os.path.abspath(path)    # replaced by another runtime
-    try:
-        import ctypes.util
-        found = ctypes.util.find_library("cudart")
-    except (ImportError, OSError):
-        found = None
-    if found and _soname_ok(found, want):
-        return found
-    hit = _cudart_in(_nvidia_cudart_dir(), major)
-    if hit is not None:
-        return hit
-    return _cudart_in(SCRIPT_DIR, major)
 
 
-def _cudart_available(major):
-    """Can ``libcudart.so.<major>`` be loaded from anywhere on the search path?
-
-    A dynamically linked kernel NEEDs it, and the driver does not provide it: a
-    cu12 binary on a cu13-only box must be refused here, not at ``dlopen``.
-    """
-    return find_cudart(major) is not None
 
 
-_cudart_loaded = {}              # major -> the path this process registered
-_pin_warned = False
 
 
-def _preload_cudart(major):
-    """Register the runtime :func:`find_cudart` picks, before any kernel loads.
 
-    The kernels NEED ``libcudart.so.<major>``, and a wheel must NOT bake an
-    RPATH into its binaries — an RPATH holds the BUILDER's paths, and a
-    relocation would then depend on the installer's filesystem.  A library
-    cannot use ``LD_LIBRARY_PATH`` either (glibc reads it once at process
-    start), so the chosen runtime is loaded BY PATH here: the loader then
-    satisfies the kernels' NEEDED soname from the object it already has.
-    Idempotent; a failure is left to the kernel's own ``dlopen``.
-    """
-    global _cudart_loaded
-    if major in _cudart_loaded:
-        return True
-    if not major:
-        return False
-    path = find_cudart(major)
-    if path is None:
-        return False
-    try:
-        import ctypes
-        ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
-    except OSError:
-        return False                    # present but not loadable
-    _cudart_loaded[major] = path
-    return True
+
+
+
+
 
 
 def shipped_lib(lib_name, manifest=None):
     """The shipped binary for *lib_name* IF it can run on this box, else None.
 
-    Refused when: the manifest does not list it, the file is absent/truncated or
-    not an ELF, the sources have moved on, the cudart major is not resolvable or
-    does not LOAD, an explicit ``--arch`` is not in the SASS set, or the device's
-    SM has no SASS and no ``ptx`` arch <= it.  When accepted, the runtime is
-    PRELOADED (see :func:`_preload_cudart`), so the artifact needs no RPATH.
+    Refused when: the manifest does not list it, the file does not match its
+    recorded size/sha256, the sources have moved on, the bundled runtime is
+    absent, an explicit ``--arch`` is not in the SASS set, or the device's SM
+    has no SASS and no ``ptx`` arch <= it.  A shipped kernel finds its runtime
+    through ``RPATH $ORIGIN`` — no preload, no search path.
     """
     m = shipped_manifest() if manifest is None else manifest
     if not m or lib_name not in (m.get("libs") or ()):
@@ -939,9 +829,9 @@ def shipped_lib(lib_name, manifest=None):
         return None
     if m.get("sources") != _sources_digest():
         return None                     # built from other sources
-    major = m.get("cudart")
-    if not _cudart_available(major):
-        return None                     # needs a runtime this box lacks
+    runtime = os.path.join(SCRIPT_DIR, "libcudart.so.%s" % m.get("cudart"))
+    if not os.path.isfile(runtime):
+        return None                     # an incomplete wheel: $ORIGIN would fail
     ptx = m.get("ptx")
     sass = m.get("sass") or ()
     requested = _override_arch
@@ -966,8 +856,6 @@ def shipped_lib(lib_name, manifest=None):
                 return None
         elif not ptx:
             return None                 # cannot verify the arch, no fallback
-    if not _preload_cudart(major):
-        return None                     # present but not loadable
     return path
 
 
