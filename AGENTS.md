@@ -540,13 +540,31 @@ digest matches (a shipped binary cannot outlive its sources), the cudart major
 is loadable (bundled here or in the system), and the device's SM is in `sass`
 or a `ptx` VIRTUAL ARCH is <= it (JIT is forward-only: a `compute_120` image
 must be refused on `sm_86`, which a boolean could not express — that is what a
-per-SM wheel would need).  `is_current` reports a
-compatible shipped binary too, so `--list` is truthful on a wheel install; with
-neither a shipped binary nor `nvcc`, `ensure` says so on stderr before returning
-None.  The release build is `release/build_cuda_wheel.py` (cu12 and cu13 are two
+per-SM wheel would need).  `is_current` checks the LOCAL build first
+and then the shipped set (the same order `ensure` resolves), so `--list` is
+truthful on a wheel install; with neither a shipped binary nor `nvcc`, `ensure`
+says so on stderr before returning None.  Three more rules, each the fix of a
+measured failure:
+
+* a package carrying a manifest is **never built into in place** — the cache is
+  used, because a rebuild would overwrite the wheel's own `.so` and a FAILED one
+  would truncate it while the manifest still pointed at the file (the compile
+  itself is atomic: a private temp name, `os.replace` on success);
+* an explicit `--arch` is a BUILD TARGET: the shipped set must contain that
+  **SASS** (PTX is not a substitute), or the binary is refused — the same
+  invariant `_arch_signature` protects for local builds;
+* a manifest entry is accepted only if the file is an ELF (`\x7fELF`, so an
+  interrupted copy is refused) and its runtime actually LOADS (a present but
+  unloadable `libcudart` is refused here, not left to a cffi error per kernel).
+* the source digest is recomputed per call (2.5 ms over the 40 sources), so an
+  edited kernel invalidates a shipped set instead of being frozen at import.
+
+The release build is `release/build_cuda_wheel.py` (cu12 and cu13 are two
 wheels): it checks the toolkit really is the requested major, stages
-`tabpwa/cuda/`, compiles `sm_70,sm_75,sm_86,sm_89,sm_120` (cu13 cannot emit
-`sm_70`; 12.8 is the first with `sm_120`) with `TABPWA_CUDA_PTX=1`, and
+`tabpwa/cuda/`, compiles the `PREFERRED` set it can emit — V100 `sm_70`
+(cu12 only), T4 `sm_75`, A100 `sm_80`, RTX `sm_86/89`, H100 `sm_90`, B100
+`sm_100`, Blackwell `sm_120/121`; cu13 cannot emit `sm_70`, and 12.8 is the
+first with `sm_120` — with `TABPWA_CUDA_PTX=1`, and
 REFUSES **any** RPATH/RUNPATH — the artifact must carry neither the builder's
 paths (`/home/.../envs/x/lib`, measured) nor a pinned loader decision.  It
 builds with `-ccbin /usr/bin/g++` because a conda gcc injects that absolute

@@ -71,6 +71,20 @@ def test_a_readonly_package_dir_mirrors_the_layout_under_the_cache(
     assert os.path.dirname(elsewhere) != bucket      # another install
 
 
+def test_a_shipped_install_is_never_built_into(tmp_path, monkeypatch):
+    """A wheel's own `.so` must not be overwritten — or truncated by a failed
+    compile while its manifest still points at it."""
+    from tabpwa._builddirs import build_dir, install_key
+
+    monkeypatch.delenv("TABPWA_BUILD_DIR", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    pkg = tmp_path / "site-packages" / "tabpwa" / "cuda"
+    pkg.mkdir(parents=True)
+    assert build_dir(str(pkg)) == str(pkg)        # writable, not shipped
+    assert build_dir(str(pkg), shipped=True) == os.path.join(
+        str(tmp_path / "cache"), "tabpwa", install_key(str(pkg.parent)), "cuda")
+
+
 def test_the_cache_root_honours_xdg(tmp_path, monkeypatch):
     from tabpwa._builddirs import cache_root
 

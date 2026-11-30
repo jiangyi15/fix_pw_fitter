@@ -35,14 +35,13 @@ def test_discovery_finds_every_kernel_source():
     assert [s for s, _ in B.VARIANTS] == [s for s, _ in found]
 
 
-def test_discovery_is_live():
+def test_discovery_is_live(tmp_path, monkeypatch):
     """A kernel added after import is picked up without a restart."""
-    import importlib
-    mod = importlib.import_module("tabpwa.cuda.build")
-    before = len(mod.variants())
-    # the module re-globs, so calling it twice is stable and cheap
-    assert len(mod.variants()) == before
-    assert mod.variants() == mod.variants()
+    (tmp_path / "kernels_a.cu").write_text("// a")
+    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
+    assert [s for s, _ in B.variants()] == ["kernels_a.cu"]
+    (tmp_path / "kernels_b.cu").write_text("// b")
+    assert [s for s, _ in B.variants()] == ["kernels_a.cu", "kernels_b.cu"]
 
 
 # ── subset selection ───────────────────────────────────────────────
@@ -376,14 +375,16 @@ def _shipped(tmp_path, monkeypatch, *, libs=("libcuda_x.so",),
     import json
 
     if write_lib:
-        (tmp_path / "libcuda_x.so").write_bytes(b"#fake")
-    (tmp_path / "libcudart.so.13").write_bytes(b"#fake")
+        (tmp_path / "libcuda_x.so").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 8)
+    (tmp_path / "libcudart.so.13").write_bytes(
+        b"\x7fELF\x02\x01\x01" + b"\0" * 8)
     (tmp_path / B.MANIFEST_NAME).write_text(json.dumps({
         "schema": 1, "cudart": cudart, "sass": list(sass), "ptx": ptx,
         "sources": sources, "libs": list(libs)}))
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: DIGEST)
     monkeypatch.setattr(B, "_gpu_compute_caps", lambda: list(caps))
+    monkeypatch.setattr(B, "_preload_cudart", lambda major: True)
 
 
 def test_a_shipped_binary_is_used_without_nvcc(tmp_path, monkeypatch):
@@ -424,10 +425,46 @@ def test_a_shipped_binary_needs_sass_or_ptx_for_the_device(tmp_path, monkeypatch
     assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
 
 
+def test_an_explicit_arch_must_be_in_the_shipped_sass(tmp_path, monkeypatch):
+    """``--arch`` is a BUILD TARGET: a wheel whose cubins are for another SM is
+    not interchangeable with it (PTX is not a substitute), which is the very
+    invariant ``_arch_signature`` exists for."""
+    _shipped(tmp_path, monkeypatch, sass=("sm_120",), ptx=("sm_120",))
+    monkeypatch.setattr(B, "_override_arch", "sm_120")
+    assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
+    monkeypatch.setattr(B, "_override_arch", "sm_86")          # PTX is not it
+    assert B.shipped_lib("libcuda_x.so") is None
+    monkeypatch.setattr(B, "_override_arch", "sm_120,sm_86")
+    assert B.shipped_lib("libcuda_x.so") is None
+    _shipped(tmp_path, monkeypatch, sass=("sm_120", "sm_121"),
+             ptx=("sm_120", "sm_121"))
+    monkeypatch.setattr(B, "_override_arch", "sm_120,sm_121")
+    assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
+
+
+def test_a_truncated_or_non_elf_shipped_binary_is_refused(tmp_path, monkeypatch):
+    """An interrupted copy leaves a zero-length file; the manifest must not
+    hand it to `dlopen`."""
+    _shipped(tmp_path, monkeypatch)
+    (tmp_path / "libcuda_x.so").write_bytes(b"")
+    assert B.shipped_lib("libcuda_x.so") is None
+    (tmp_path / "libcuda_x.so").write_bytes(b"#not an elf")
+    assert B.shipped_lib("libcuda_x.so") is None
+
+
 def test_a_shipped_binary_needs_a_loadable_cudart(tmp_path, monkeypatch):
     """A cu12 binary on a box with no libcudart.so.12 is refused here, not at
     dlopen."""
     _shipped(tmp_path, monkeypatch, cudart="99")
+    assert B.shipped_lib("libcuda_x.so") is None
+
+
+def test_a_shipped_binary_is_refused_when_its_runtime_will_not_load(
+        tmp_path, monkeypatch):
+    """Present but unloadable (wrong bitness, too-new glibc, a corrupt bundle) is
+    refused here, not left to an opaque cffi error per kernel."""
+    _shipped(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "_preload_cudart", lambda major: False)
     assert B.shipped_lib("libcuda_x.so") is None
 
 
@@ -464,7 +501,8 @@ def test_a_shipped_binary_preloads_its_bundled_cudart(tmp_path, monkeypatch):
     kernels' NEEDED soname."""
     _shipped(tmp_path, monkeypatch)
     calls = []
-    monkeypatch.setattr(B, "_preload_cudart", lambda major: calls.append(major))
+    monkeypatch.setattr(B, "_preload_cudart",
+                        lambda major: calls.append(major) or True)
     assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
     assert calls == ["13"]
 
@@ -481,6 +519,18 @@ def test_the_preload_tolerates_an_absent_or_unloadable_runtime(
     (tmp_path / "libcudart.so.13").write_bytes(b"not an ELF")
     B._preload_cudart("13")                       # unloadable: no raise
     assert B._cudart_loaded is None               # a later call may retry
+
+
+def test_an_unusable_pin_is_reported_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("TABPWA_CUDART", raising=False)
+    monkeypatch.setattr(B, "_pin_warned", False)
+    monkeypatch.setattr("ctypes.util.find_library", lambda name: None)
+    monkeypatch.setattr(B, "_nvidia_cudart_dir", lambda: None)
+    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
+    monkeypatch.setenv("TABPWA_CUDART", str(tmp_path / "nope.so.13"))
+    assert B.find_cudart("13") is None
+    assert B.find_cudart("13") is None
+    assert capsys.readouterr().err.count("TABPWA_CUDART") == 1
 
 
 def test_the_cudart_search_path_order(tmp_path, monkeypatch):
@@ -541,6 +591,8 @@ def test_the_compile_uses_a_relative_source_path(monkeypatch):
 
     def fake_run(cmd, **kw):
         seen["cmd"], seen["cwd"] = list(cmd), kw.get("cwd")
+        with open(cmd[cmd.index("-o") + 1], "wb") as fh:   # the temp output
+            fh.write(b"#fake")
         return Done()
 
     monkeypatch.setattr(B, "find_nvcc", lambda: "/usr/bin/true")
@@ -564,9 +616,12 @@ def test_a_preloaded_runtime_satisfies_a_no_rpath_binary(tmp_path):
     sys_py = "/usr/bin/python3"
     if not os.path.exists(sys_py) or not os.path.exists("/usr/bin/gcc"):
         pytest.skip("needs a system python3 and gcc")
-    cudart = B.find_cudart("13")
-    if not cudart or not os.path.isfile(cudart):
-        pytest.skip("no libcudart.so.13 on this box to link against")
+    found = [(m, B.find_cudart(m)) for m in ("13", "12")]
+    found = [(m, p) for m, p in found if p and os.path.isfile(p)]
+    if not found:
+        pytest.skip("no libcudart on this box to link against")
+    major, cudart = found[0]
+    want = "libcudart.so.%s" % major
 
     src = tmp_path / "x.c"
     src.write_text("extern int cudaGetDeviceCount(int *);\n"
@@ -574,10 +629,10 @@ def test_a_preloaded_runtime_satisfies_a_no_rpath_binary(tmp_path):
     lib = tmp_path / "libx.so"
     subprocess.run(["/usr/bin/gcc", "-shared", "-fPIC", "-o", str(lib),
                     str(src), "-L", os.path.dirname(cudart),
-                    "-l:libcudart.so.13"], check=True)
+                    "-l:" + want], check=True)
     dyn = subprocess.run(["readelf", "-d", str(lib)],
                          capture_output=True, text=True).stdout
-    assert "libcudart.so.13" in dyn
+    assert want in dyn
     assert "RPATH" not in dyn and "RUNPATH" not in dyn
 
     code = ("import ctypes, sys\n"
@@ -591,8 +646,13 @@ def test_a_preloaded_runtime_satisfies_a_no_rpath_binary(tmp_path):
             "h = ctypes.CDLL(lib)\n"
             "h.probe.restype = ctypes.c_int\n"
             "print('probe', h.probe())\n")
+    # a scrubbed environment: nothing may hand the child the runtime
+    child_env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     r = subprocess.run([sys_py, "-c", code, str(lib), os.path.realpath(cudart)],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, timeout=120,
+                       env=child_env)
     assert r.returncode == 0, r.stderr[-1500:]
+    if "loaded-without-preload" in r.stdout:
+        pytest.skip("this box's loader already resolves " + want)
     assert "failed-without-preload" in r.stdout, r.stdout
     assert "probe" in r.stdout, r.stdout

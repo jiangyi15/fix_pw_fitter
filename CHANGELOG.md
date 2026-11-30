@@ -214,6 +214,11 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- The released CUDA wheel's SASS set now covers the datacenter parts: `sm_80`
+  (A100), `sm_90` (H100) and `sm_100` (B100/B200) join `sm_75/86/89/120/121`
+  (and `sm_70` on the cu12 wheel).  Without them those GPUs were served by PTX
+  JIT of an older virtual arch.  Measured: the cu13 wheel grows from 20.0 MB
+  (5 SASS arches) to 29.3 MB (8), 7m27s to build.
 - `TABPWA_HASH_DIR` is replaced by `TABPWA_BUILD_DIR`, ONE root for both the
   kernel binaries and their `.hash` companions (the family keeps its package
   subdirectory: `<root>/cuda`, `<root>/cpu`).  The old variable moved only the
@@ -323,6 +328,22 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- The shipped-binary path is hardened where the first cut was wrong: a package
+  carrying a manifest is never built into in place (a rebuild overwrote the
+  wheel's own `.so`, and a failed one left it truncated for the manifest to
+  accept); a compile is atomic (private temp + `os.replace`); a shipped file
+  must be an ELF and its runtime must actually LOAD; an explicit `--arch`
+  requires that SASS in the set (PTX is not a substitute); the source digest is
+  no longer cached, so an edited kernel invalidates the wheel; `is_current`
+  checks the local build before the shipped one, as `ensure` resolves; and an
+  unusable `TABPWA_CUDART` says so once instead of silently blaming the wheel.
+  `release/build_cuda_wheel.py` also refuses an `--out` it would delete,
+  ignores an ambient `TABPWA_NVCC_FLAGS*` (a developer's A/B knob must not
+  become a published wheel), refuses to package a `tabpwa` imported from
+  another checkout, checks the RPATH of EVERY binary it ships (and treats an
+  unreadable `readelf` as an error), prunes `<proj>/build` before `pip wheel`,
+  records the toolkit version in the manifest, and takes the core
+  `requires-python` floor from `pyproject.toml` instead of a second copy.
 - Compiled kernels no longer embed the build checkout: `_build_one` passes the source by
   NAME with the package as cwd, so `__FILE__` in the `CUDA_CHECK` message reads
   `kernels_x.cu` instead of `/home/<user>/github/.../kernels_x.cu`.  That string went into

@@ -66,16 +66,19 @@ def family(package_dir):
     return os.path.basename(os.path.normpath(os.path.abspath(package_dir)))
 
 
-def build_dir(package_dir):
+def build_dir(package_dir, *, shipped=False):
     """The writable directory for this family — see the module docstring.
 
-    The last component is the family (``cuda`` / ``cpu``) on every branch, so
-    the layout under a pinned root and under the cache is the package's own.
+    *shipped* marks a package that CAME WITH binaries (a platform wheel): it is
+    never built into in place, because a rebuild would overwrite the wheel's own
+    files — and a FAILED one would truncate them while the manifest still points
+    at the file.  The last component is the family on every branch, so the cache
+    layout is the package's own.
     """
     explicit = os.environ.get("TABPWA_BUILD_DIR")
     if explicit:
         root = os.path.abspath(os.path.expanduser(explicit))
-    elif dir_writable(package_dir):
+    elif not shipped and dir_writable(package_dir):
         return os.path.abspath(package_dir)
     else:
         parent = os.path.dirname(os.path.abspath(package_dir))

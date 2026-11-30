@@ -10,13 +10,15 @@ PLATFORM wheel"):
    requested arch (cu13 cannot emit ``sm_70``; cu12 before 12.8 cannot emit
    ``sm_120``), and picks the default arch set from what it finds;
 2. compiles every kernel into ``<proj>/src/tabpwa/cuda`` with PTX enabled and a
-   CLEAN host compiler (``-ccbin``), then refuses to continue if any binary
-   still carries an absolute RPATH — a conda gcc injects
-   ``RPATH /home/<user>/miniconda3/envs/.../lib``, measured;
+   CLEAN host compiler (``-ccbin``), then refuses to continue if ANY binary the
+   wheel would carry has an RPATH or RUNPATH at all — a conda gcc injects
+   ``RPATH /home/<user>/miniconda3/envs/.../lib``, measured, and the wheel
+   resolves its runtime by PRELOAD instead;
 3. copies the toolkit's ``libcudart.so.<major>`` beside the kernels (dynamic
    cudart: a cu12 binary NEEDs ``libcudart.so.12``, which the driver does not
    provide; ``ensure`` PRELOADS it, so the binaries carry no RPATH) and writes
-   ``.tabpwa_built.json`` (source digest, cudart major, SASS archs, PTX, libs);
+   ``.tabpwa_built.json`` (source digest, toolkit version, cudart major, SASS
+   archs, PTX archs, libs);
 4. writes a pyproject whose wheel owns **``tabpwa.cuda`` only** — NOT the
    parent ``tabpwa/__init__.py`` (a second copy is overwritten on install and
    its uninstall deletes ``import tabpwa``, measured) — and runs ``pip wheel``.
@@ -31,7 +33,13 @@ import shutil
 import subprocess
 import sys
 
-PREFERRED = ("sm_70", "sm_75", "sm_86", "sm_89", "sm_120", "sm_121")
+# SASS for the parts this project actually runs on: V100 (70, cu12 only),
+# T4/RTX (75), A100 (80), RTX 30/40 (86/89), H100 (90), B100/B200 (100),
+# Blackwell consumer (120/121).  Anything newer JITs from the highest PTX
+# <= its CC; PTX cannot substitute for an older device.
+PREFERRED = ("sm_70", "sm_75", "sm_80", "sm_86", "sm_89", "sm_90", "sm_100",
+             "sm_120", "sm_121")
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_NAME = "tabpwa-cuda-cu%d"
 MANIFEST = ".tabpwa_built.json"
 
@@ -77,15 +85,43 @@ def check_archs(archs, supported, nvcc):
 
 
 # ── manifest / project ─────────────────────────────────────────────
-def manifest_payload(*, cudart, sass, ptx, sources, libs):
+def core_requires_python():
+    """The core project's floor, read from its pyproject (one source)."""
+    text = open(os.path.join(REPO, "pyproject.toml")).read()
+    m = re.search(r'requires-python\s*=\s*"([^"]+)"', text)
+    return m.group(1) if m else ">=3.10"
+
+
+def safe_out(path):
+    """The staging dir must be a NEW, disposable directory.
+
+    ``rmtree`` runs on it, so an empty path, the CWD, ``/`` or anything under
+    ``src/`` is refused rather than deleted.
+    """
+    if not str(path).strip():
+        raise ValueError("--out must not be empty")
+    out = os.path.abspath(path)
+    if out in ("/", os.path.abspath(os.getcwd())):
+        raise ValueError(f"--out {out!r} would delete the working directory")
+    src = os.path.join(REPO, "src")
+    if out == src or out.startswith(src + os.sep):
+        raise ValueError(f"--out {out!r} is inside the package sources")
+    return out
+
+
+def manifest_payload(*, cudart, sass, ptx, cuda=None, sources, libs):
     """``ptx`` is the list of VIRTUAL archs (``compute_X``) the binaries carry:
     a ``compute_120`` image only JITs on CC >= 12.0, so the consumer must be
     able to check it (see ``tabpwa.cuda.build._ptx_covers``)."""
-    return {"schema": 1, "cudart": str(cudart), "sass": list(sass),
-            "ptx": sorted(ptx or ()), "sources": sources, "libs": sorted(libs)}
+    payload = {"schema": 1, "cudart": str(cudart), "sass": list(sass),
+               "ptx": sorted(ptx or ()), "sources": sources,
+               "libs": sorted(libs)}
+    if cuda:
+        payload["cuda"] = str(cuda)     # provenance: the toolkit it was built with
+    return payload
 
 
-def wheel_project(dest, *, version, cudart, plat):
+def wheel_project(dest, *, version, cudart, plat, requires_python):
     """Write the split project (owns ``tabpwa.cuda``, never the parent)."""
     os.makedirs(dest, exist_ok=True)
     with open(os.path.join(dest, "pyproject.toml"), "w") as fh:
@@ -96,7 +132,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "{PROJECT_NAME % int(cudart)}"
 version = "{version}"
-requires-python = ">=3.9"
+requires-python = "{requires_python}"
 dependencies = ["tabpwa=={version}"]
 
 [tool.setuptools]
@@ -126,6 +162,11 @@ def rpath_offenders(paths):
     bad = []
     for p in paths:
         r = subprocess.run(["readelf", "-d", p], capture_output=True, text=True)
+        if r.returncode != 0:
+            # a probe that did not answer is NOT "no RPATH" (same rule the GPU
+            # probe applies to nvidia-smi)
+            raise RuntimeError(f"readelf -d {p} failed: "
+                               f"{(r.stderr or r.stdout).strip()[:200]}")
         for line in r.stdout.splitlines():
             m = _RPATH.search(line)
             if m:
@@ -148,18 +189,24 @@ def build(args):
     # the build directory is resolved WHEN tabpwa.cuda.build is imported, so the
     # stage must be in the environment BEFORE the import — and it is the ROOT:
     # the family subdirectory (`cuda`) is appended to it.
-    proj = os.path.abspath(args.out)
+    proj = safe_out(args.out)
     stage = os.path.join(proj, "src", "tabpwa", "cuda")
     if os.path.isdir(proj) and not args.keep:
         shutil.rmtree(proj)
     os.makedirs(stage, exist_ok=True)
     os.environ["TABPWA_BUILD_DIR"] = os.path.join(proj, "src", "tabpwa")
     os.environ["TABPWA_CUDA_PTX"] = "1"
+    # a developer's A/B knob (TABPWA_NVCC_FLAGS / _SM120, per AGENTS) must not
+    # silently become part of a published wheel
+    for name in [k for k in os.environ
+                 if k == "TABPWA_NVCC_FLAGS"
+                 or k.startswith("TABPWA_NVCC_FLAGS_")]:
+        del os.environ[name]
     # NO RPATH of any kind: an RPATH holds the builder's paths, and the
     # bundled libcudart is PRELOADED by `ensure` instead (see
     # `tabpwa.cuda.build._preload_cudart`).  The clean host compiler matters
     # because a conda gcc injects its own absolute -rpath.
-    flags = os.environ.get("TABPWA_NVCC_FLAGS", "")
+    flags = ""
     if args.ccbin:
         flags = f"-ccbin {args.ccbin} {flags}"
     os.environ["TABPWA_NVCC_FLAGS"] = " ".join(flags.split())
@@ -172,6 +219,11 @@ def build(args):
 
     assert os.path.abspath(B.BUILD_DIR) == os.path.abspath(stage), (
         B.BUILD_DIR, stage)
+    # the wheel must package THIS checkout's kernels, not an installed one
+    if not os.path.samefile(B.SCRIPT_DIR,
+                            os.path.join(REPO, "src", "tabpwa", "cuda")):
+        raise SystemExit(f"tabpwa imports from {B.SCRIPT_DIR}, not this "
+                         f"checkout — install with -e or set PYTHONPATH")
 
     nvcc = B.find_nvcc()
     if nvcc is None:
@@ -201,9 +253,13 @@ def build(args):
                   and n.endswith(".so"))
     if not libs:
         raise SystemExit("no libcuda_*.so was produced")
-    for name in os.listdir(stage):                       # drop build bookkeeping
-        if name.endswith(".hash"):
-            os.remove(os.path.join(stage, name))
+    for name in os.listdir(stage):
+        path = os.path.join(stage, name)
+        if name.endswith(".hash") or name.endswith(".tmp"):
+            os.remove(path)                             # build bookkeeping
+        elif (name.startswith("libcuda_") and name.endswith(".so")
+              and name not in libs):
+            os.remove(path)                             # a --keep leftover
 
     cudart_so = f"libcudart.so.{major}"
     found = None
@@ -219,7 +275,9 @@ def build(args):
                          f"carry it (dynamic cudart)")
     shutil.copyfile(os.path.realpath(found), os.path.join(stage, cudart_so))
 
-    bad = rpath_offenders([os.path.join(stage, n) for n in libs])
+    # EVERY binary the wheel will ship, not just the ones just built
+    bad = rpath_offenders([os.path.join(stage, n) for n in os.listdir(stage)
+                           if n.endswith(".so")])
     if bad:
         raise SystemExit(
             "RPATH in the build (the wheel ships none): "
@@ -229,13 +287,16 @@ def build(args):
 
     payload = manifest_payload(
         cudart=major, sass=archs, ptx=archs,   # code=[sm, compute_sm] per arch
-        sources=_sources_digest(sources), libs=libs)
+        cuda=full, sources=_sources_digest(sources), libs=libs)
     import json
     with open(os.path.join(stage, MANIFEST), "w") as fh:
         json.dump(payload, fh, indent=1, sort_keys=True)
 
     wheel_project(proj, version=tabpwa.__version__, cudart=major,
-                  plat=args.plat)
+                  plat=args.plat, requires_python=core_requires_python())
+    # setuptools reuses <proj>/build/lib and copies it without pruning: a stale
+    # .so/.hash from an earlier run (with --keep) would ship in the new wheel
+    shutil.rmtree(os.path.join(proj, "build"), ignore_errors=True)
     out = os.path.abspath(args.wheel_dir)
     os.makedirs(out, exist_ok=True)
     r = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps",
@@ -246,7 +307,7 @@ def build(args):
                   and f.startswith("tabpwa_cuda_cu"))
     print(f"\n{os.path.join(out, made[-1])}"
           if made else "\n(pip wheel produced no artifact?)")
-    print(f"  cuda {full} | archs {','.join(archs)} | ptx | "
+    print(f"  cuda {full} | sass {','.join(archs)} | ptx {','.join(archs)} | "
           f"{len(libs)} libs | cudart {cudart_so}")
 
 

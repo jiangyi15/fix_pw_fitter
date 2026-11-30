@@ -8,6 +8,7 @@ kernels' own fixtures.
 import importlib.util
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -39,7 +40,8 @@ def test_the_wheel_owns_the_subpackage_and_not_the_parent(tmp_path):
     (stage / "libcuda_x.so").write_bytes(b"\x7fELF")
     (stage / W.MANIFEST).write_text("{}")
     (stage / "libcudart.so.13").write_bytes(b"\x7fELF")
-    W.wheel_project(proj, version="9.9.9", cudart="13", plat="linux_x86_64")
+    W.wheel_project(proj, version="9.9.9", cudart="13",
+                    plat="linux_x86_64", requires_python=">=3.10")
 
     r = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps",
                         "--no-build-isolation", "-w", str(tmp_path / "dist"),
@@ -65,14 +67,16 @@ def test_the_manifest_is_what_ensure_reads(tmp_path, monkeypatch):
     from tabpwa.cuda import build as B
 
     W = _script()
-    (tmp_path / "libcuda_x.so").write_bytes(b"#fake")
-    (tmp_path / "libcudart.so.13").write_bytes(b"#fake")
+    (tmp_path / "libcuda_x.so").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 8)
+    (tmp_path / "libcudart.so.13").write_bytes(
+        b"\x7fELF\x02\x01\x01" + b"\0" * 8)
     payload = W.manifest_payload(cudart="13", sass=["sm_120"], ptx=["sm_120"],
                                  sources="dg", libs=["libcuda_x.so"])
     (tmp_path / B.MANIFEST_NAME).write_text(json.dumps(payload))
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
     monkeypatch.setattr(B, "_sources_digest", lambda: "dg")
     monkeypatch.setattr(B, "_gpu_compute_caps", lambda: ["12.0"])
+    monkeypatch.setattr(B, "_preload_cudart", lambda major: True)
     assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
 
 
@@ -104,3 +108,38 @@ def test_any_rpath_is_an_error(tmp_path):
                         "-o", str(lib), str(src)], check=True)
         bad = W.rpath_offenders([str(lib)])
         assert bad and bad[0][1] == rpath, (rpath, bad)
+
+def test_an_unreadable_binary_is_an_error_not_an_absence(tmp_path):
+    """A probe that did not answer is not "no RPATH" (the GPU probe's rule)."""
+    W = _script()
+    with pytest.raises(RuntimeError):
+        W.rpath_offenders([str(tmp_path / "missing.so")])
+
+
+def test_the_staging_dir_cannot_be_the_cwd_or_the_sources(tmp_path):
+    """`rmtree` runs on --out, so an empty path, the CWD or src/ is refused."""
+    W = _script()
+    for bad in ("", ".", "/"):
+        with pytest.raises(ValueError):
+            W.safe_out(bad)
+    with pytest.raises(ValueError):
+        W.safe_out(str(pathlib.Path(W.REPO) / "src" / "x"))
+    assert W.safe_out(str(tmp_path / "stage")) == str(tmp_path / "stage")
+
+
+def test_the_generated_project_takes_the_core_python_floor(tmp_path):
+    W = _script()
+    proj = tmp_path / "p"
+    W.wheel_project(proj, version="1.0", cudart="13", plat="linux_x86_64",
+                    requires_python=">=3.12")
+    assert 'requires-python = ">=3.12"' in (proj / "pyproject.toml").read_text()
+    core = (pathlib.Path(W.REPO) / "pyproject.toml").read_text()
+    m = re.search(r'requires-python\s*=\s*"([^"]+)"', core)
+    assert m and W.core_requires_python() == m.group(1)   # no second copy
+
+
+def test_the_manifest_records_the_toolkit():
+    W = _script()
+    p = W.manifest_payload(cudart="13", sass=["sm_120"], ptx=["sm_120"],
+                           cuda="13.4", sources="dg", libs=["libcuda_x.so"])
+    assert p["cuda"] == "13.4" and p["ptx"] == ["sm_120"]
