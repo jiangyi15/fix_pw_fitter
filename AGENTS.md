@@ -520,15 +520,32 @@ the registered list.
 
 ### CUDA Build
 
-**Packaging: sources, never binaries.**  The wheel and the sdist carry
-`cuda/*.cu` / `cpu/*.c` and no `.so` and no `.hash`.  The build key hashes the
-SOURCE and the target arch + nvcc identity, so a prebuilt binary cannot be
-validated on another machine (`ensure` refuses without a matching hash) and the
-wheel is `py3-none-any`, which cannot legally hold an arch-specific library; a
-`.hash` without its `.so` is never consulted.  Prebuilt binaries are the
-AppImage's job (`appimag/build.sh` fat-builds `sm_70,sm_75,sm_86,sm_89`); a pip
-prebuilt channel would need separate platform wheels and a key that does not
-include the builder's nvcc.
+**Packaging: sources by default, binaries only in a PLATFORM wheel.**  The
+`tabpwa` wheel and the sdist carry `cuda/*.cu` / `cpu/*.c` and no `.so` and no
+`.hash` (the tag is `py3-none-any`, which cannot legally hold an arch-specific
+library; `tests/test_packaging.py` pins that).  A split `tabpwa-cuda-cu12` /
+`tabpwa-cuda-cu13` wheel is a PLATFORM wheel and ships the compiled `.so`
+files, the matching `libcudart.so.<major>` (dynamic cudart, the user's choice)
+and a manifest beside them::
+
+    {"schema": 1, "cudart": "12", "sass": ["sm_70", ...], "ptx": true,
+     "sources": "<sha256 over kernels_*.cu>", "libs": ["libcuda_*.so", ...]}
+
+The BUILD KEY cannot validate a shipped binary (it names the BUILDER's nvcc),
+so the manifest is its own provenance record and `ensure` resolves in THREE
+steps: a local build whose key matches (a native binary, so it wins), then a
+shipped binary this box can run, then a build.  "Can run" means the source
+digest matches (a shipped binary cannot outlive its sources), the cudart major
+is loadable (bundled here or in the system), and the device's SM is in `sass`
+or the manifest carries PTX (driver-side JIT).  `is_current` reports a
+compatible shipped binary too, so `--list` is truthful on a wheel install; with
+neither a shipped binary nor `nvcc`, `ensure` says so on stderr before returning
+None.  The release build is `sm_70,sm_75,sm_86,sm_89,sm_120` +
+`TABPWA_CUDA_PTX=1` from a CUDA 12.8+ toolkit (cu13 cannot emit `sm_70`, and
+12.8 is the first with `sm_120`), with the RPATH scrubbed to `$ORIGIN` — a conda
+build embeds `RPATH /home/<user>/miniconda3/envs/.../lib`, measured.  No binary
+is committed here: the manifest is produced by the release script, and the
+AppImage keeps fat-building its own (`appimag/build.sh`).
 
 Kernels auto-build on import — `.so` is rebuilt automatically when its build
 key changes (source, **target arch**, tag, nvcc version, schema — SHA-256).

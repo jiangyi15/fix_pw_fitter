@@ -34,7 +34,7 @@ GPU (auto-detected arch flags), and each binary's companion hash file
 covers source + tag + nvcc version + schema, so a different
 toolchain under the same tag simply rebuilds.
 """
-import os, re, fnmatch, hashlib, subprocess, sys, glob, tempfile
+import os, re, fnmatch, hashlib, json, subprocess, sys, glob, tempfile
 
 from tabpwa._builddirs import build_dir
 
@@ -611,7 +611,11 @@ def ensure(src_name, lib_name, force=False):
     identity (tag + nvcc version + schema), so a shared disk never accepts
     another machine's binary.  ``lib_name`` is the BASE name; the actual file
     is :func:`lib_file_name` of it (plain name for the default tag).
-    ``force=True`` skips the staleness check and always recompiles.
+
+    Resolution is THREE steps: a LOCAL build whose key matches (a native
+    binary), then a binary SHIPPED beside the sources that this box can run
+    (:func:`shipped_lib` — a platform wheel needs no nvcc), then a build.
+    ``force=True`` skips both checks and always recompiles.
 
     Returns the full path of the ready shared library, or None on failure.
     """
@@ -619,33 +623,141 @@ def ensure(src_name, lib_name, force=False):
     tag = resolve_tag()
     lib_path = os.path.join(BUILD_DIR, lib_file_name(lib_name, tag))
     hash_path = _hash_path(src_name, tag)
-    current = _build_key(src_name, tag, nvcc)
 
-    if not force and os.path.exists(lib_path) and os.path.exists(hash_path):
-        stored = open(hash_path).read().strip()
-        if stored == current:
-            return lib_path
+    if not force:
+        if os.path.exists(lib_path) and os.path.exists(hash_path):
+            try:
+                stored = open(hash_path).read().strip()
+            except OSError:
+                stored = None
+            # a LOCAL build wins: it was compiled for this machine's SM
+            if (stored is not None
+                    and stored == _build_key(src_name, tag, nvcc)):
+                return lib_path
+        shipped = shipped_lib(lib_file_name(lib_name, tag))
+        if shipped is not None:
+            return shipped
+
+    if nvcc is None:
+        print(f"tabpwa CUDA: {lib_file_name(lib_name, tag)} is neither built "
+              f"nor shipped for this box, and no nvcc was found — install the "
+              f"matching tabpwa-cuda wheel (cu12/cu13) or a CUDA toolkit",
+              file=sys.stderr)
+        return None
 
     print(f"tabpwa CUDA: rebuilding {os.path.basename(lib_path)} "
           f"({src_name} changed)")
     os.makedirs(BUILD_DIR, exist_ok=True)   # a cache dir may not exist yet
     if _build_one(src_name, lib_path):
-        open(hash_path, 'w').write(current)
+        open(hash_path, 'w').write(_build_key(src_name, tag, nvcc))
         return lib_path
     return None
 
 
-def is_current(src_name, lib_name=None):
-    """True when the tagged library exists and its build key matches.
+# ── prebuilt binaries shipped with the package ─────────────────────
+#
+# A PLATFORM wheel (`tabpwa-cuda-cu12` / `-cu13`) carries the compiled `.so`
+# files, the matching `libcudart.so.<major>` and a manifest beside them.  The
+# BUILD KEY cannot validate those (it names the BUILDER's nvcc), so the manifest
+# is its own provenance record: the sources it was built from, the CUDA major it
+# needs, and the SASS archs (plus PTX) it contains.  `ensure` prefers a LOCAL
+# build whose key matches (a native binary), then a shipped one, then a build.
 
-    The check :func:`build` uses to skip a kernel without compiling it; it
-    never touches the compiler, so it costs a hash of the source.
+MANIFEST_NAME = ".tabpwa_built.json"
+_sources_cache = None
+
+
+def _sources_digest():
+    """``sha256`` over every kernel source, so a shipped binary cannot outlive
+    the sources it was built from (a core upgrade changes it)."""
+    global _sources_cache
+    if _sources_cache is None:
+        h = hashlib.sha256()
+        for src_name, _lib in variants():
+            h.update(src_name.encode())
+            h.update(_cu_hash(src_name).encode())
+        _sources_cache = h.hexdigest()
+    return _sources_cache
+
+
+def shipped_manifest():
+    """The manifest beside the sources, parsed — or None."""
+    try:
+        with open(os.path.join(SCRIPT_DIR, MANIFEST_NAME), "r") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != 1:
+        return None
+    return data
+
+
+def _sm_name(cap):
+    """``"12.0"`` -> ``"sm_120"`` (the ``-gencode`` spelling)."""
+    major, _, minor = str(cap).partition(".")
+    return "sm_%s%s" % (major, minor or "0")
+
+
+def _cudart_available(major):
+    """Can ``libcudart.so.<major>`` be loaded — bundled here, or in the system?
+
+    A dynamically linked kernel NEEDs it, and the driver does not provide it: a
+    cu12 binary on a cu13-only box must be refused here, not at ``dlopen``.
+    """
+    if not major:
+        return False
+    if os.path.exists(os.path.join(SCRIPT_DIR, "libcudart.so.%s" % major)):
+        return True
+    try:
+        import ctypes.util
+        found = ctypes.util.find_library("cudart")
+    except (ImportError, OSError):
+        return False
+    return bool(found and found.endswith(".%s" % major))
+
+
+def shipped_lib(lib_name, manifest=None):
+    """The shipped binary for *lib_name* IF it can run on this box, else None.
+
+    Refused when: the manifest does not list it (or the file is absent), the
+    sources have moved on, the cudart major is not loadable, or the device's SM
+    has no SASS and the manifest carries no PTX.
+    """
+    m = shipped_manifest() if manifest is None else manifest
+    if not m or lib_name not in (m.get("libs") or ()):
+        return None
+    path = os.path.join(SCRIPT_DIR, lib_name)
+    if not os.path.exists(path):
+        return None
+    if m.get("sources") != _sources_digest():
+        return None
+    if not _cudart_available(m.get("cudart")):
+        return None
+    caps = _gpu_compute_caps() or ()
+    if caps:
+        if _sm_name(caps[0]) not in (m.get("sass") or ()) and not m.get("ptx"):
+            return None
+    elif not m.get("ptx"):
+        return None                     # cannot verify the arch, no fallback
+    return path
+
+
+def is_current(src_name, lib_name=None):
+    """True when the tagged library is ready to load.
+
+    Either a LOCAL build whose key matches, or a binary shipped beside the
+    sources that this box can run (:func:`shipped_lib`).  The check
+    :func:`build` uses to skip a kernel without compiling it; it never touches
+    the compiler.
     """
     if lib_name is None:
         lib_name = "libcuda_" + os.path.splitext(src_name)[0] + ".so"
     tag = resolve_tag()
     lib_path = os.path.join(BUILD_DIR, lib_file_name(lib_name, tag))
     hash_path = _hash_path(src_name, tag)
+    shipped = shipped_lib(lib_file_name(lib_name, tag))
+    if shipped is not None:
+        return True
     if not (os.path.exists(lib_path) and os.path.exists(hash_path)):
         return False
     try:

@@ -362,3 +362,93 @@ def test_the_build_cli_does_not_warn_about_a_duplicate_module():
                        capture_output=True, text=True, timeout=600, env=env)
     assert r.returncode == 0, r.stderr[-800:]
     assert "found in sys.modules" not in r.stderr, r.stderr[-800:]
+
+
+# ── prebuilt binaries (the platform-wheel path) ─────────────────────
+
+DIGEST = "sources-digest"
+
+
+def _shipped(tmp_path, monkeypatch, *, libs=("libcuda_x.so",),
+             sass=("sm_120",), ptx=True, cudart="13", sources=DIGEST,
+             caps=("12.0",), write_lib=True):
+    """A fake wheel: a lib, its cudart and a manifest, with SCRIPT_DIR -> tmp."""
+    import json
+
+    if write_lib:
+        (tmp_path / "libcuda_x.so").write_bytes(b"#fake")
+    (tmp_path / "libcudart.so.13").write_bytes(b"#fake")
+    (tmp_path / B.MANIFEST_NAME).write_text(json.dumps({
+        "schema": 1, "cudart": cudart, "sass": list(sass), "ptx": ptx,
+        "sources": sources, "libs": list(libs)}))
+    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
+    monkeypatch.setattr(B, "_sources_digest", lambda: DIGEST)
+    monkeypatch.setattr(B, "_gpu_compute_caps", lambda: list(caps))
+
+
+def test_a_shipped_binary_is_used_without_nvcc(tmp_path, monkeypatch):
+    """The wheel path: no nvcc, no build — ``ensure`` returns the shipped file."""
+    _shipped(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "BUILD_DIR", str(tmp_path / "build"))
+    monkeypatch.setattr(B, "find_nvcc", lambda: None)
+    monkeypatch.setattr(B, "resolve_tag", lambda: "")
+
+    def boom(*a, **k):
+        raise AssertionError("compiled although a shipped binary matched")
+
+    monkeypatch.setattr(B, "_build_one", boom)
+    assert B.ensure("kernels_x.cu", "libcuda_x.so") == str(
+        tmp_path / "libcuda_x.so")
+
+
+def test_a_shipped_binary_needs_sass_or_ptx_for_the_device(tmp_path, monkeypatch):
+    """A SASS-only binary for another SM is refused; PTX (driver JIT) is not."""
+    _shipped(tmp_path, monkeypatch, sass=("sm_75",), ptx=False)
+    assert B.shipped_lib("libcuda_x.so") is None
+    _shipped(tmp_path, monkeypatch, sass=("sm_75",), ptx=True)
+    assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
+
+
+def test_a_shipped_binary_needs_a_loadable_cudart(tmp_path, monkeypatch):
+    """A cu12 binary on a box with no libcudart.so.12 is refused here, not at
+    dlopen."""
+    _shipped(tmp_path, monkeypatch, cudart="99")
+    assert B.shipped_lib("libcuda_x.so") is None
+
+
+def test_a_shipped_binary_cannot_outlive_its_sources(tmp_path, monkeypatch):
+    _shipped(tmp_path, monkeypatch, sources="another-digest")
+    assert B.shipped_lib("libcuda_x.so") is None
+
+
+def test_a_partial_or_unreadable_manifest_is_ignored(tmp_path, monkeypatch):
+    _shipped(tmp_path, monkeypatch, libs=("other.so",))
+    assert B.shipped_lib("libcuda_x.so") is None          # not listed
+    _shipped(tmp_path, monkeypatch)
+    (tmp_path / "libcuda_x.so").unlink()
+    assert B.shipped_lib("libcuda_x.so") is None          # listed but absent
+    (tmp_path / B.MANIFEST_NAME).write_text("{not json")
+    assert B.shipped_manifest() is None
+    (tmp_path / B.MANIFEST_NAME).write_text('{"schema": 2}')
+    assert B.shipped_manifest() is None
+
+
+def test_is_current_sees_a_shipped_binary(tmp_path, monkeypatch):
+    """``--list`` / ``build()`` must not call a wheel install stale."""
+    _shipped(tmp_path, monkeypatch)
+    monkeypatch.setattr(B, "BUILD_DIR", str(tmp_path / "build"))
+    monkeypatch.setattr(B, "resolve_tag", lambda: "")
+    assert B.is_current("kernels_x.cu", "libcuda_x.so") is True
+    _shipped(tmp_path, monkeypatch, sources="another-digest")
+    assert B.is_current("kernels_x.cu", "libcuda_x.so") is False
+
+
+def test_without_a_binary_or_nvcc_the_failure_names_the_wheel(
+        tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))
+    monkeypatch.setattr(B, "BUILD_DIR", str(tmp_path / "build"))
+    monkeypatch.setattr(B, "find_nvcc", lambda: None)
+    monkeypatch.setattr(B, "resolve_tag", lambda: "")
+    assert B.ensure("kernels_x.cu", "libcuda_x.so") is None
+    err = capsys.readouterr().err
+    assert "tabpwa-cuda" in err and "nvcc" in err
