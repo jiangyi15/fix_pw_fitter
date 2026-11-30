@@ -86,13 +86,24 @@ def cuda_state():
     global _state
     if _state is not None:
         return _state
+    empty = dict(has_cuda=False, free_bytes=None, total_bytes=None, cc=None,
+                 smem_optin_bytes=None)
     # DEFERRED on purpose, and only on the path that probes: `tabpwa/__init__`
     # imports the backend registry, so a module-level import would load
     # `tabpwa.cuda.build` before `python -m tabpwa.cuda.build` executes it and
     # runpy would warn about the duplicate module.  A cached call does no work.
-    from tabpwa.cuda.build import cuda_hidden, find_nvcc, gpu_device_present
-    empty = dict(has_cuda=False, free_bytes=None, total_bytes=None, cc=None,
-                 smem_optin_bytes=None)
+    #
+    # NO CUDA FAMILY INSTALLED is a FACT, not a probe failure: there is no CUDA
+    # backend to choose, so `has_cuda=False` (the device-node rule below is
+    # about a box that HAS one and whose probe broke).
+    try:
+        from tabpwa.cuda.build import (cuda_hidden, find_nvcc,
+                                       gpu_device_present)
+    except ModuleNotFoundError as exc:
+        if not (exc.name or "").startswith("tabpwa."):
+            raise
+        _state = empty
+        return _state
     if cuda_hidden():
         # the process cannot see a device, whatever the box has: do not probe,
         # and do not let `auto` pick a CUDA backend the runtime would refuse
@@ -316,6 +327,19 @@ class AutoBackend(ComputeBackend):
             raise AttributeError(item)
         return getattr(delegate, item)
 
+    def _registered(self, *names):
+        """The first of *names* registered for this model (or the last one).
+
+        A family may not be installed, so a preference is a PREFERENCE: naming
+        a leaf whose family is absent would raise at ``create_backend`` instead
+        of choosing the reference that is there.
+        """
+        allowed = set(backends_for_model(self.MODEL))
+        for name in names:
+            if name in allowed:
+                return name
+        return names[-1]
+
     def describe(self):
         """One-line banner: the choice plus the state and shape behind it."""
         st = cuda_state()
@@ -351,12 +375,14 @@ class AutoFlatPwaGenBackend(AutoBackend):
         st = cuda_state()
         n_wave, n_res, n_basis = flat_shape(kernel_config)
         if n_res != 1:
-            return "cuda_flat_pwa_gen2"      # s0e/s0c raise on multi-BW chains
+            # s0e/s0c raise on multi-BW chains; numpy_flat is the general one
+            return self._registered("cuda_flat_pwa_gen2", "numpy_flat")
         if (st["has_cuda"] and st.get("smem_optin_bytes")
                 and tile_bytes(n_wave, n_basis,
                                int(kernel_config.get("n_proj", 1) or 1))
                 > st["smem_optin_bytes"]):
-            return "cuda_flat_pwa_gen_s0c"   # the s0e create would refuse it
+            # the s0e create would refuse it
+            return self._registered("cuda_flat_pwa_gen_s0c", "numpy_flat")
         if not st["has_cuda"]:
             return "numpy_flat"
         # The tile fits.  On a LARGE sample the rate is flat, so the measured
@@ -372,7 +398,7 @@ class AutoFlatPwaGenBackend(AutoBackend):
             eligible = {n for n in table if n in backends_for_model(self.MODEL)}
             if eligible:
                 return max(eligible, key=lambda n: table[n])
-        return "cuda_flat_pwa_gen_s0e"
+        return self._registered("cuda_flat_pwa_gen_s0e", "numpy_flat")
 
 
 @register_backend("auto", model="pwa", tags=('delegate',))
@@ -410,5 +436,7 @@ class AutoPWABackend(AutoBackend):
         # defaults.
         rs = int(kw.get("resolution_size", 1) or 1)
         if not cuda_state()["has_cuda"]:
-            return "cpu_v5_pwa" if rs > 1 else "numpy_pwa"
-        return "cuda_v5_pwa" if rs > 1 else "cuda_v4_pwa"
+            return self._registered("cpu_v5_pwa" if rs > 1 else "numpy_pwa",
+                                    "numpy_pwa")
+        return self._registered("cuda_v5_pwa" if rs > 1 else "cuda_v4_pwa",
+                                "numpy_pwa")
