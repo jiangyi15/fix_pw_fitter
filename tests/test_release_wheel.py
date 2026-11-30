@@ -67,7 +67,7 @@ def test_the_manifest_is_what_ensure_reads(tmp_path, monkeypatch):
     W = _script()
     (tmp_path / "libcuda_x.so").write_bytes(b"#fake")
     (tmp_path / "libcudart.so.13").write_bytes(b"#fake")
-    payload = W.manifest_payload(cudart="13", sass=["sm_120"], ptx=True,
+    payload = W.manifest_payload(cudart="13", sass=["sm_120"], ptx=["sm_120"],
                                  sources="dg", libs=["libcuda_x.so"])
     (tmp_path / B.MANIFEST_NAME).write_text(json.dumps(payload))
     monkeypatch.setattr(B, "SCRIPT_DIR", str(tmp_path))

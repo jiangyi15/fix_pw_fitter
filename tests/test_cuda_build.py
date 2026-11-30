@@ -402,10 +402,25 @@ def test_a_shipped_binary_is_used_without_nvcc(tmp_path, monkeypatch):
 
 
 def test_a_shipped_binary_needs_sass_or_ptx_for_the_device(tmp_path, monkeypatch):
-    """A SASS-only binary for another SM is refused; PTX (driver JIT) is not."""
+    """SASS for the SM, or PTX whose VIRTUAL arch is <= it (JIT is forward-only)."""
     _shipped(tmp_path, monkeypatch, sass=("sm_75",), ptx=False)
     assert B.shipped_lib("libcuda_x.so") is None
-    _shipped(tmp_path, monkeypatch, sass=("sm_75",), ptx=True)
+    _shipped(tmp_path, monkeypatch, sass=("sm_75",), ptx=("sm_75",))
+    assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
+    # a per-SM wheel built for sm_120 must NOT be accepted on sm_86: its PTX
+    # is compute_120, which cannot JIT below CC 12.0
+    _shipped(tmp_path, monkeypatch, sass=("sm_120",), ptx=("sm_120",),
+             caps=("8.6",))
+    assert B.shipped_lib("libcuda_x.so") is None
+    _shipped(tmp_path, monkeypatch, sass=("sm_120",), ptx=("sm_120",),
+             caps=("12.0",))
+    assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
+    # a corrupt ptx entry is REFUSED, not a crash; the compute_ spelling works
+    _shipped(tmp_path, monkeypatch, sass=("sm_120",), ptx=("nonsense",),
+             caps=("8.6",))
+    assert B.shipped_lib("libcuda_x.so") is None
+    _shipped(tmp_path, monkeypatch, sass=("sm_120",), ptx=("compute_75",),
+             caps=("8.6",))
     assert B.shipped_lib("libcuda_x.so") == str(tmp_path / "libcuda_x.so")
 
 
@@ -493,6 +508,10 @@ def test_the_cudart_search_path_order(tmp_path, monkeypatch):
     (pin / "libcudart.so.13").write_bytes(b"#pin")
     monkeypatch.setenv("TABPWA_CUDART", str(pin))
     assert B.find_cudart("13") == str(pin / "libcudart.so.13")    # beats system
+    # ... but a pinned FILE of another major is REFUSED, not silently replaced
+    (pin / "libcudart.so.12").write_bytes(b"#cu12")
+    monkeypatch.setenv("TABPWA_CUDART", str(pin / "libcudart.so.12"))
+    assert B.find_cudart("13") is None
 
 
 def test_without_a_binary_or_nvcc_the_failure_names_the_wheel(

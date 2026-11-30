@@ -78,8 +78,11 @@ def check_archs(archs, supported, nvcc):
 
 # ── manifest / project ─────────────────────────────────────────────
 def manifest_payload(*, cudart, sass, ptx, sources, libs):
+    """``ptx`` is the list of VIRTUAL archs (``compute_X``) the binaries carry:
+    a ``compute_120`` image only JITs on CC >= 12.0, so the consumer must be
+    able to check it (see ``tabpwa.cuda.build._ptx_covers``)."""
     return {"schema": 1, "cudart": str(cudart), "sass": list(sass),
-            "ptx": bool(ptx), "sources": sources, "libs": sorted(libs)}
+            "ptx": sorted(ptx or ()), "sources": sources, "libs": sorted(libs)}
 
 
 def wheel_project(dest, *, version, cudart, plat):
@@ -225,7 +228,7 @@ def build(args):
               "or strip it with patchelf --remove-rpath")
 
     payload = manifest_payload(
-        cudart=major, sass=archs, ptx=True,
+        cudart=major, sass=archs, ptx=archs,   # code=[sm, compute_sm] per arch
         sources=_sources_digest(sources), libs=libs)
     import json
     with open(os.path.join(stage, MANIFEST), "w") as fh:

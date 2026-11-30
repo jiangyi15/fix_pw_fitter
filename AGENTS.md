@@ -528,8 +528,9 @@ library; `tests/test_packaging.py` pins that).  A split `tabpwa-cuda-cu12` /
 files, the matching `libcudart.so.<major>` (dynamic cudart, the user's choice)
 and a manifest beside them::
 
-    {"schema": 1, "cudart": "12", "sass": ["sm_70", ...], "ptx": true,
-     "sources": "<sha256 over kernels_*.cu>", "libs": ["libcuda_*.so", ...]}
+    {"schema": 1, "cudart": "12", "sass": ["sm_70", ...],
+     "ptx": ["sm_70", ...], "sources": "<sha256 over kernels_*.cu>",
+     "libs": ["libcuda_*.so", ...]}
 
 The BUILD KEY cannot validate a shipped binary (it names the BUILDER's nvcc),
 so the manifest is its own provenance record and `ensure` resolves in THREE
@@ -537,7 +538,9 @@ steps: a local build whose key matches (a native binary, so it wins), then a
 shipped binary this box can run, then a build.  "Can run" means the source
 digest matches (a shipped binary cannot outlive its sources), the cudart major
 is loadable (bundled here or in the system), and the device's SM is in `sass`
-or the manifest carries PTX (driver-side JIT).  `is_current` reports a
+or a `ptx` VIRTUAL ARCH is <= it (JIT is forward-only: a `compute_120` image
+must be refused on `sm_86`, which a boolean could not express — that is what a
+per-SM wheel would need).  `is_current` reports a
 compatible shipped binary too, so `--list` is truthful on a wheel install; with
 neither a shipped binary nor `nvcc`, `ensure` says so on stderr before returning
 None.  The release build is `release/build_cuda_wheel.py` (cu12 and cu13 are two

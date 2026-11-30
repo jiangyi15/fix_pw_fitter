@@ -21,7 +21,8 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 - Prebuilt kernels: `ensure()` now prefers a binary shipped beside the
   sources (a `tabpwa-cuda` platform wheel) over compiling, via a manifest
-  (`.tabpwa_built.json`: source digest, cudart major, SASS archs + PTX).  The
+  (`.tabpwa_built.json`: source digest, cudart major, SASS archs + the PTX
+  virtual archs, so a wheel built for one SM is refused on an older one).  The
   wheel carries its own `libcudart.so.<major>` and PRELOADS it, so the
   binaries carry no RPATH.  The runtime is resolved on a search path —
   `TABPWA_CUDART`, the system copy, the `nvidia-cuda-runtime-cu<major>` pip

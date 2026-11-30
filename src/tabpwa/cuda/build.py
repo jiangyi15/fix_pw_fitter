@@ -704,6 +704,37 @@ def _sm_name(cap):
     return "sm_%s%s" % (major, minor or "0")
 
 
+def _arch_num(sm):
+    """``"sm_120"`` / ``"compute_75"`` -> 120 / 75; ``None`` when it is neither
+    (a corrupt manifest entry must be refused, not raise)."""
+    try:
+        return int(str(sm).rsplit("_", 1)[1])
+    except (IndexError, ValueError):
+        return None
+
+
+def _ptx_covers(ptx, sm):
+    """Can the manifest's PTX run on *sm*?
+
+    A ``compute_X`` image JITs only on a device with CC >= X, so ``ptx`` records
+    the VIRTUAL archs the wheel carries, not a boolean: a wheel built for
+    ``sm_120`` alone must NOT be accepted on an ``sm_86`` box.  ``True`` is a
+    wheel from before the list form and is trusted (its lowest PTX was 7.5).
+    """
+    if ptx is True:
+        return True
+    if not ptx:
+        return False
+    target = _arch_num(sm)
+    if target is None:
+        return False
+    for arch in ptx:
+        num = _arch_num(arch)
+        if num is not None and num <= target:
+            return True
+    return False
+
+
 def _cudart_in(directory, major):
     if not directory:
         return None
@@ -738,6 +769,7 @@ def find_cudart(major):
     (the kernels only call long-stable runtime entry points); ``TABPWA_CUDART``
     pins an exact file when determinism matters more.
     """
+    global _pin_warned
     if not major:
         return None
     want = "libcudart.so.%s" % major
@@ -746,7 +778,18 @@ def find_cudart(major):
         path = os.path.expanduser(pinned)
         if os.path.isdir(path):
             path = os.path.join(path, want)
-        return path if os.path.isfile(path) else None
+        if not os.path.isfile(path):
+            return None
+        # a pinned FILE must be the right MAJOR: resolve the soname symlink and
+        # check it, or a cu12 file would be handed to a cu13 kernel
+        base = os.path.basename(os.path.realpath(path))
+        if not (base == want or base.startswith(want + ".")):
+            if not _pin_warned:         # 40 kernels would say it 40 times
+                print(f"tabpwa CUDA: TABPWA_CUDART={path} is not {want} — "
+                      f"refusing the pin", file=sys.stderr)
+                _pin_warned = True
+            return None                 # an explicit pin is not silently
+        return path                     # replaced by another runtime
     try:
         import ctypes.util
         found = ctypes.util.find_library("cudart")
@@ -772,6 +815,7 @@ def _cudart_available(major):
 
 
 _cudart_loaded = None            # the path this process registered, once
+_pin_warned = False
 
 
 def _preload_cudart(major):
@@ -818,11 +862,13 @@ def shipped_lib(lib_name, manifest=None):
         return None
     if not _cudart_available(m.get("cudart")):
         return None
+    ptx = m.get("ptx")
     caps = _gpu_compute_caps() or ()
     if caps:
-        if _sm_name(caps[0]) not in (m.get("sass") or ()) and not m.get("ptx"):
+        sm = _sm_name(caps[0])
+        if sm not in (m.get("sass") or ()) and not _ptx_covers(ptx, sm):
             return None
-    elif not m.get("ptx"):
+    elif not ptx:
         return None                     # cannot verify the arch, no fallback
     _preload_cudart(m.get("cudart"))
     return path
