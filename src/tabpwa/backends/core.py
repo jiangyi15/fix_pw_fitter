@@ -247,6 +247,23 @@ class DataHandle:
         self.free()
 
 
+class PlainHandle(dict):
+    """A CPU data handle: a dict with a no-op ``free``.
+
+    The NumPy backends allocate nothing at ``load_data`` — the handle IS the
+    caller's arrays (or a one-key wrapper around them) — so there is nothing to
+    release.  Subclassing ``dict`` keeps every existing use (``h["mass"]``,
+    ``isinstance(h, dict)``, iteration) and adds the one method a generic
+    consumer may call unconditionally: a delegate or a pool must not have to
+    ``hasattr(h, "free")``.
+    """
+
+    __slots__ = ()
+
+    def free(self):
+        """Nothing to release — present so a handle is always freeable."""
+
+
 class ComputeBackend:
     """Abstract compute backend.
 

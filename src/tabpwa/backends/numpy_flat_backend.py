@@ -27,7 +27,7 @@ plausible wrong numbers.
 """
 import numpy as np
 
-from .core import ComputeBackend, register_backend
+from .core import ComputeBackend, PlainHandle, register_backend
 
 
 @register_backend("numpy_flat", model="pwa_gen", tags=('reference',))
@@ -148,7 +148,7 @@ class NumpyFlatBackend(ComputeBackend):
 
     # ── data ────────────────────────────────────────────────────────
     def load_data(self, data):
-        return {"data": data}
+        return PlainHandle({"data": data})
 
     def free(self):
         pass

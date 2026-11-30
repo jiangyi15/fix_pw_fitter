@@ -1,6 +1,6 @@
 """NumPy backend — pure CPU computation (float64, reference)."""
 import numpy as np
-from .core import ComputeBackend, register_backend
+from .core import ComputeBackend, PlainHandle, register_backend
 
 
 @register_backend("numpy", model="flavour_tag_mix", tags=('reference',))
@@ -15,7 +15,7 @@ class NumpyBackend(ComputeBackend):
         self._batch_size = batch_size
 
     def load_data(self, data_np):
-        return data_np  # numpy dict is its own handle
+        return PlainHandle(data_np)   # the arrays themselves; free is a no-op
 
     def compute(self, params, data_handle, norm=None, return_p=True):
         data = data_handle

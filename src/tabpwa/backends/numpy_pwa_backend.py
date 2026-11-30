@@ -1,5 +1,5 @@
 """numpy_pwa backend — CPU reference for the shared-ck projection-sum PWA."""
-from .core import ComputeBackend, register_backend
+from .core import ComputeBackend, PlainHandle, register_backend
 from tabpwa.numpy_pwa import NumpyPWA
 
 
@@ -11,7 +11,7 @@ class NumpyPWABackend(ComputeBackend):
         self.kernel = NumpyPWA(kernel_config)
 
     def load_data(self, data_np):
-        return self.kernel.load_data(data_np)
+        return PlainHandle(self.kernel.load_data(data_np))
 
     def compute(self, params, data_handle, norm=None, return_p=True):
         Q, grads, P = self.kernel.compute(params, data_handle, norm=norm,
