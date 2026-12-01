@@ -60,8 +60,9 @@ class KinematicsPlan:
     sub_first: np.ndarray
     sub_len: np.ndarray
     sub_slot: np.ndarray
-    var_vertex: np.ndarray
-    var_kind: np.ndarray
+    var_vertex: np.ndarray      # (n_comp,): the vertex a column reads
+    var_kind: np.ndarray        # (n_comp,): 0 phi, 1 theta
+    phi_mix: np.ndarray         # (n_topo,): phi column reading phi_sibling+phi_1, or -1
     blk_order: np.ndarray
     blk_cp: np.ndarray
 
@@ -163,13 +164,24 @@ class KinematicsPlan:
                 sub_len.append(len(members))
                 sub_slot.extend(members)
 
+        # ONE column layout for every topology (a binary tree's vertex count
+        # is fixed by its final count); only the phi-sum COLUMN varies.
         variables = kc.get("variables")
-        if variables is None:
+        if not variables:
             raise ValueError("cpu_kin: the kernel config has no angle variables")
-        var_vertex = np.asarray([int(v[0]) for v in variables], np.int32)
-        var_kind = np.asarray([0 if str(v[1]) == "phi" else 1
-                               for v in variables], np.int32)
-        n_comp = int(len(var_vertex))
+        n_comp = int(len(variables))
+        var_vertex = np.asarray([int(v) for v, _k in variables], np.int32)
+        var_kind = np.asarray([0 if str(k) == "phi" else 1
+                               for _v, k in variables], np.int32)
+        # `phi_mix[tid]` is the phi column that reads `phi_sibling + phi_1`
+        # (a spinless sibling topology), or -1
+        mix = list(kc.get("phi_mix") or [])
+        if mix and len(mix) != n_topo:
+            raise ValueError(
+                f"cpu_kin: phi_mix has {len(mix)} entries for {n_topo} "
+                "topologies")
+        mix = mix + [-1] * (n_topo - len(mix))
+        phi_mix = np.asarray([int(m) for m in mix], np.int32)
         if int(np.asarray(kc["angle_k"]).shape[1]) != n_comp:
             raise ValueError(
                 "cpu_kin: kc['variables'] and kc['angle_k'] disagree on the "
@@ -177,6 +189,14 @@ class KinematicsPlan:
         if var_vertex.max(initial=-1) >= n_decay:
             raise ValueError("cpu_kin: an angle column names a vertex the "
                              "chains do not have")
+        for tid, m in enumerate(phi_mix):
+            if m >= n_comp:
+                raise ValueError(
+                    f"cpu_kin: phi_mix[{tid}] = {m} is outside the {n_comp} "
+                    "canonical angle columns")
+            if m >= 0 and int(var_kind[m]) != 0:
+                raise ValueError(
+                    f"cpu_kin: phi_mix[{tid}] = {m} is not a phi column")
 
         blocks = list(model.decay_tree.block_orders())
         blk_order = np.asarray([list(o) for o, _cp in blocks], np.int32)
@@ -192,5 +212,5 @@ class KinematicsPlan:
             sub_first=np.asarray(sub_first, np.int32),
             sub_len=np.asarray(sub_len, np.int32),
             sub_slot=np.asarray(sub_slot, np.int32),
-            var_vertex=var_vertex, var_kind=var_kind,
+            var_vertex=var_vertex, var_kind=var_kind, phi_mix=phi_mix,
             blk_order=blk_order, blk_cp=blk_cp)

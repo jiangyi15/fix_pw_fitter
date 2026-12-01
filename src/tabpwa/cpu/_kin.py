@@ -15,7 +15,7 @@ typedef struct {
     int n_finals, n_topo, n_decay, n_res, n_comp, n_blocks, cm_boost;
     const int *leaf, *node_first, *node_count, *ch0, *ch1;
     const int *sub_first, *sub_len, *sub_slot;
-    const int *var_vertex, *var_kind;
+    const int *var_vertex, *var_kind, *phi_mix;
     const int *blk_order, *blk_cp;
 } kin_plan;
 
@@ -64,16 +64,16 @@ class KinematicsKernel:
             np.ascontiguousarray(np.asarray(a, np.int32).ravel())
             for a in (plan.leaf, plan.node_first, plan.node_count, plan.ch0,
                       plan.ch1, plan.sub_first, plan.sub_len, plan.sub_slot,
-                      plan.var_vertex, plan.var_kind, plan.blk_order,
-                      plan.blk_cp)]
+                      plan.var_vertex, plan.var_kind, plan.phi_mix,
+                      plan.blk_order, plan.blk_cp)]
         p = ffi.new("kin_plan *")
         (p.n_finals, p.n_topo, p.n_decay, p.n_res, p.n_comp, p.n_blocks) = (
             plan.n_finals, plan.n_topo, plan.n_decay, plan.n_res,
             plan.n_comp, plan.n_blocks)
         p.cm_boost = 1 if plan.cm_boost else 0
         (p.leaf, p.node_first, p.node_count, p.ch0, p.ch1, p.sub_first,
-         p.sub_len, p.sub_slot, p.var_vertex, p.var_kind, p.blk_order,
-         p.blk_cp) = [iarr(a) for a in self._keep]
+         p.sub_len, p.sub_slot, p.var_vertex, p.var_kind, p.phi_mix,
+         p.blk_order, p.blk_cp) = [iarr(a) for a in self._keep]
         self._plan_c = p
 
     def rows(self, momenta):

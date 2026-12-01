@@ -716,3 +716,21 @@ def test_generate_toy_dispatches_the_time_dependent_model():
 
     with pytest.raises(ValueError, match="top_p"):
         f.generate_toy(x0, 5, top_p=fix_beam(0.034))
+
+
+def test_the_td_toy_rows_describe_the_momenta_it_returns():
+    """The TD engine returns `momenta` (the generator's documented pion order)
+    AND the rows built from them.  The rows must be the legacy layout of THOSE
+    momenta — the generator's order is `data.dat_order`, while the builder takes
+    `finals` order, so an un-permuted hand-off would build one sample's rows for
+    another sample's momenta (measured: mass off by 3.7, angle by 6.3)."""
+    from tabpwa.momenta_to_data import momenta_to_data
+    from tabpwa.toy_generator import toy_generate
+
+    f = _fitter(CFG_TD, "numpy")
+    ev = toy_generate(f, 10, seed=3)
+    ref = momenta_to_data(ev["momenta"])
+    n = len(ev["momenta"])
+    assert np.array_equal(ev["data"]["mass"].reshape(n, 24, 2), ref["mass"])
+    assert np.array_equal(ev["data"]["q"].reshape(n, 24, 3), ref["q"])
+    assert np.array_equal(ev["data"]["angle"], ref["angles"])

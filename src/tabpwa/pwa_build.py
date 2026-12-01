@@ -521,18 +521,31 @@ def pwa_event_data_tree(cfg, kc, chains_by_topo, momenta, spinful_names=(),
 
     mass = np.zeros((n, n_topo * n_res))
     q = np.zeros((n, n_topo * n_decay))
+    mix = list((kc or {}).get("phi_mix") or [])
+    if mix and len(mix) != n_topo:
+        raise ValueError(
+            f"pwa_build: phi_mix has {len(mix)} entries for {n_topo} "
+            "topologies")
     if kc is not None and kc.get("variables"):
         vars_ = list(kc["variables"])
     else:
         # derive the canonical angle basis from the tree (kc-free); same
-        # source as Config.build_base_kernel_config sets kc["variables"]
+        # source as `BaseModel.build_single_index` sets kc["variables"]
         from tabpwa.helicity_angle import (decay_chain_to_tree, tree_vertices,
-                                           canonical_variables, to_spin)
+                                           canonical_variables, phi_mix_for_chain,
+                                           to_spin)
         ref = active[0] if active else rows[0]
         _nv = len(tree_vertices(decay_chain_to_tree(ref)))
         _topj0 = to_spin(ref.decays[0].core.J) == 0
         vars_ = canonical_variables(_nv, top_j0=_topj0)
+        # the phi-sum column is PER TOPOLOGY, so it is derived per row too
+        mix = [phi_mix_for_chain(ch, top_j0=_topj0) for ch in rows]
     n_base = len(vars_)
+    for _m in mix[:n_topo]:
+        if _m >= n_base or (_m < -1):
+            raise ValueError(
+                f"pwa_build: phi_mix column {_m} is outside the {n_base} "
+                "canonical angle columns")
     ang = np.zeros((n, n_topo, n_base + (3 * len(spinful_names)
                                          if need_align else 0)))
 
@@ -550,6 +563,18 @@ def pwa_event_data_tree(cfg, kc, chains_by_topo, momenta, spinful_names=(),
         if vars_:
             for j, (v, kind) in enumerate(vars_):
                 ang[:, tid, j] = ph[:, v] if kind == 'phi' else th[:, v]
+            # ONE column carries the frame-dependent sibling azimuth:
+            # zeroing `phi_1` by a global rotation adds it to its SIBLING's
+            # phi.  Wrap to [-pi, pi] (a sum of two atan2 values can leave it)
+            # so a 2*pi offset never makes the column look different.
+            c = mix[tid] if tid < len(mix) else -1
+            if c >= 0:
+                if vars_[c][1] != 'phi' or c + 2 >= len(chain.decays):
+                    raise ValueError(
+                        f"pwa_build: phi_mix column {c} is not a phi column of "
+                        f"a chain with {len(chain.decays)} vertices")
+                acc = ph[:, c + 2] + ph[:, 1]
+                ang[:, tid, c] = np.remainder(acc + np.pi, 2*np.pi) - np.pi
         else:
             ang[:, tid, :nv] = ph
             ang[:, tid, nv:2 * nv] = th

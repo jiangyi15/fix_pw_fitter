@@ -154,6 +154,15 @@ class AmplitudeModel(BaseModel):
         """Kernel config for this model (base index config, model-shaped)."""
         return self.build_base_kernel_config()
 
+    def extra_defaults(self):
+        """Defaults for the model's ``extra_columns`` a caller may omit.
+
+        Empty for a model that declares none.  The preprocessor seam reads this
+        so a stage that does not DERIVE those columns can still supply the
+        model's own default instead of dropping the key.
+        """
+        return {}
+
     def wave_expansion(self):
         """``[(base_index, offset, count)]`` per geometry wave.
 
@@ -569,14 +578,10 @@ class PWAGen(PWA):
         # takes the m0/g0 names from ``model.g0_phys_name``, which is empty
         # for a pure basis config.
         try:
-            from tabpwa.helicity_angle import (decay_chain_to_tree,
-                                               tree_vertices, canonical_variables,
-                                               to_spin)
-            first = self.full_decay.get_partial_waves()[0][1]
-            nv = len(tree_vertices(decay_chain_to_tree(first)))
-            topj0 = to_spin(first.decays[0].core.J) == 0
-            kc["variables"] = canonical_variables(nv, top_j0=topj0)
-            kc["top_j0"] = bool(topj0)
+            kc["variables"], _mix, kc["top_j0"] = \
+                self._angle_column_metadata()
+            if any(_m >= 0 for _m in _mix):
+                kc["phi_mix"] = _mix
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
             # a basis-only config has no partial-wave / ``J`` metadata to derive
             # the canonical variables from, and nothing on the ``pwa_gen`` path
@@ -1128,6 +1133,10 @@ class FlavourTagMix(AmplitudeModel):
     #: ``data.extra_var.<name>`` (``random:`` for a toy, ``default:`` otherwise).
     extra_columns = ("frac", "time")
 
+    def extra_defaults(self):
+        """The legacy fill's own defaults for a missing mixing column."""
+        return {"frac": 0.5, "time": 0.0}
+
     def mixing_inputs(self, n, rng):
         """Values for :attr:`extra_columns`, from the config's ``data.extra_var``.
 
@@ -1225,17 +1234,35 @@ class FlavourTagMix(AmplitudeModel):
 
             w = np.ones(n) if weight is None else np.asarray(weight,
                                                             dtype=float)
-            # frac/time are per-event INPUTS of this model; the legacy fill
-            # accepted them and they were silently dropped here (the toy's
-            # signal path passes real ones, the background's too)
-            d = momenta_to_data(momenta, weight=w, frac=frac, time=time)
+            # `momenta` arrives in `self.finals` order — the contract every
+            # `build_event_data` shares (the loader reorders the file by
+            # `data.dat_order` into it, and the tree branch below reads it the
+            # same way) — while `momenta_to_data` documents the FILE's order.
+            # Without this the 4pi legacy path silently read the columns in the
+            # wrong order whenever `dat_order != finals`.
+            order = ((self.dic.get("data") or {}).get("dat_order")
+                     or list(self.finals))
+            if list(order) != list(self.finals):
+                perm = [list(self.finals).index(nm) for nm in order]
+                momenta = np.asarray(momenta, dtype=float)[:, perm]
+            # frac/time are per-event INPUTS of this model, and their DEFAULTS
+            # have one source (`extra_defaults`), so the tree branch, this one
+            # and the `kernel` preprocessor cannot drift apart
+            _defaults = self.extra_defaults()
+            d = momenta_to_data(
+                momenta, weight=w,
+                frac=(np.full(n, _defaults["frac"]) if frac is None else frac),
+                time=(np.full(n, _defaults["time"]) if time is None else time))
             return {
                 "mass": d["mass"].reshape(n, -1),
                 "q": d["q"].reshape(n, -1),
                 "angle": d["angles"],
                 "frac": d["frac"],
                 "time": d["time"],
-                "bkg": (d["bkg_raw"] if bkg is None
+                # the family default for the background SHAPE is ONES (the
+                # tree branch and the toy both use it); `momenta_to_data` keeps
+                # its own `bkg_raw` zero default as that function's contract
+                "bkg": (np.ones(n) if bkg is None
                         else np.asarray(bkg, dtype=np.float64).ravel()),
                 "weight": np.asarray(d["weight"], dtype=float),
             }
@@ -1258,9 +1285,10 @@ class FlavourTagMix(AmplitudeModel):
                          else np.asarray(weight, dtype=float))
         if bkg is not None:
             out["bkg"] = np.asarray(bkg, dtype=np.float64).ravel()
-        out["frac"] = (np.full(n, 0.5) if frac is None
+        _defaults = self.extra_defaults()
+        out["frac"] = (np.full(n, _defaults["frac"]) if frac is None
                        else np.asarray(frac, dtype=float).ravel())
-        out["time"] = (np.zeros(n) if time is None
+        out["time"] = (np.full(n, _defaults["time"]) if time is None
                        else np.asarray(time, dtype=float).ravel())
         return out
 

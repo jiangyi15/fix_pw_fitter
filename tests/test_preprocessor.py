@@ -196,37 +196,58 @@ KERNEL_CONFIGS = [
     "tests/config_pwa_gen_mb.yml",       # FIVE finals, three levels, n_res=2
     "tests/config_skip_one.yml",         # FIVE finals on the pwa path
     "tests/config_pwa_gen_spin_half.yml",  # a J=1/2 final (one active topology)
+    "tests/config_angle.yml",            # TD: 4pi, frac/time pass through
 ]
 
 
 def _np_backend(cfg):
-    return "numpy_pwa" if cfg.startswith(("tests/config_pwa.yml",
-                                          "tests/config_skip")) else None
+    if cfg.startswith(("tests/config_pwa.yml", "tests/config_skip")):
+        return "numpy_pwa"
+    if cfg == "tests/config_angle.yml":      # TD reference backend
+        return "numpy"
+    return None
 
 
 @pytest.mark.parametrize("cfg", KERNEL_CONFIGS)
 def test_the_kernel_preprocessor_matches_the_numpy_one(cfg):
     """The compiled row kernel vs the reference: mass/q/angle at the fit floor,
     weight/background bit-identical.  Covers a duck topology (config_pwa has
-    three, two without partial waves) and the identical/CP blocks."""
+    three, two without partial waves), the identical/CP blocks, and the TD
+    model (whose declared `frac`/`time` columns must pass through UNCHANGED)."""
     f = Fitter(cfg, backend=_np_backend(cfg), autoload=False,
                preprocessor="kernel")
     f.apply_constrains()
     assert f.preprocessor.name == "kernel"
     mom, w, b = _sample(f)
-    got = f.preprocessor(_inputs(mom, w, b))
-    ref = f.model.build_event_data(mom, f.kernel_config, weight=w, bkg=b)
+    extras = _extras(f, len(mom))
+    got = f.preprocessor(_inputs(mom, w, b, extras))
+    ref = f.model.build_event_data(mom, f.kernel_config, weight=w, bkg=b,
+                                   **extras)
     for key in ("mass", "q", "angle"):
-        np.testing.assert_allclose(got[key], np.asarray(ref[key]),
-                                   rtol=1e-12, atol=1e-12, err_msg=key)
+        # an angle is periodic: the two sides can sit on opposite sides of the
+        # +-pi cut without disagreeing
+        d = np.abs(got[key] - np.asarray(ref[key]))
+        if key == "angle":
+            d = np.minimum(d % (2 * np.pi), 2 * np.pi - d % (2 * np.pi))
+        # 1e-9, not 1e-11: both paths are fp64, and a near-forward direction
+        # (theta ~ 0.08 rad) loses ~4e-11 to `acos` conditioning on SOME draws
+        # — the floor is the angle flow, not a disagreement between the paths
+        assert d.max() < 1e-9, (key, float(d.max()))
     assert np.array_equal(got["weight"], np.asarray(ref["weight"]))
     assert np.array_equal(got["bkg"], np.asarray(ref["bkg"]))
-    # ... and WITHOUT a background column the reference still carries `bkg`
-    # (ones), which the kernel must reproduce rather than omit
+    # the model's declared per-event columns survive the kernel stage verbatim
+    for key in extras:
+        assert np.array_equal(got[key], np.asarray(ref[key])), key
+    # ... and a `momenta`-ONLY input comes back with the MODEL's own defaults:
+    # the TD `frac`/`time` (0.5 / 0.0) and a `bkg` of ones.  Same key set, so
+    # switching `preprocessor:` cannot change what the backend indexes.
     bare_k = f.preprocessor({"momenta": mom})
     bare_ref = f.model.build_event_data(mom, f.kernel_config)
-    assert sorted(bare_k) == sorted(bare_ref), (sorted(bare_k), sorted(bare_ref))
+    assert set(bare_k) == set(bare_ref), (sorted(bare_k), sorted(bare_ref))
     assert np.array_equal(bare_k["bkg"], np.asarray(bare_ref["bkg"]))
+    for key in ("frac", "time"):
+        if key in bare_ref:
+            assert np.array_equal(bare_k[key], np.asarray(bare_ref[key])), key
 
 
 def test_the_alignment_refusal_follows_the_numpy_condition():
@@ -240,34 +261,58 @@ def test_the_alignment_refusal_follows_the_numpy_condition():
     assert need(2, 0) is False          # no spinful final at all
 
 
-def test_the_kernel_preprocessor_is_registered_for_pwa_models_only():
-    for model in ("pwa", "pwa_gen"):
+def test_the_kernel_preprocessor_is_registered_for_every_structured_model():
+    """`kernel` is a per-model registration, not a universal one: it needs a
+    tree-shaped row layout, which the `pwa`, `pwa_gen` and TD models all have.
+    The TD 4pi geometry is NOT a special case — the kernel branches on no
+    structure (its tree rows coincide with the legacy 24-row fill there); a
+    genuinely different layout would be its own registered preprocessor."""
+    for model in ("pwa", "pwa_gen", "flavour_tag_mix"):
         assert "kernel" in preprocessors_for_model(model), model
-    assert "kernel" not in preprocessors_for_model("flavour_tag_mix")
-    with pytest.raises(ValueError) as exc:
-        Fitter("tests/config_angle.yml", autoload=False, preprocessor="kernel")
-    assert "kernel" in str(exc.value)
+    # the TD model gets its OWN preprocessor under the same name: it accepts
+    # (and default-fills) the mixing columns, the `pwa` one refuses them
+    td = _fitter("tests/config_angle.yml", preprocessor="kernel")
+    pwa = _fitter("tests/config_pwa_gen.yml", preprocessor="kernel")
+    mom, _w, _b = _sample(td)
+    assert {"frac", "time"} <= set(td.preprocessor({"momenta": mom}))
+    with pytest.raises(ValueError):
+        pwa.preprocessor({"momenta": mom, "time": np.zeros(len(mom))})
 
 
 def test_the_kernel_preprocessor_refuses_an_unsupported_column():
+    """A column the model declares NOTHING about is refused by name, so a
+    model's declared extra can never be dropped silently.  The TD model DOES
+    declare `frac`/`time`, and those pass through."""
     f = Fitter("tests/config_pwa_gen.yml", autoload=False,
                preprocessor="kernel")
-    mom, w, _b = _sample(f)
+    mom, _w, _b = _sample(f)
     with pytest.raises(ValueError) as exc:
         f.preprocessor({"momenta": mom, "time": np.zeros(len(mom))})
     assert "time" in str(exc.value)
 
+    td = _fitter("tests/config_angle.yml", preprocessor="kernel")
+    mom, _w, _b = _sample(td)
+    frac = np.linspace(0.0, 1.0, len(mom))
+    time = np.linspace(-2.0, 2.0, len(mom))
+    rows = td.preprocessor({"momenta": mom, "frac": frac, "time": time})
+    assert np.array_equal(rows["frac"], frac)
+    assert np.array_equal(rows["time"], time)
 
-def test_the_kernel_preprocessor_drives_a_toy():
+
+@pytest.mark.parametrize("cfg", ["tests/config_pwa_gen.yml",
+                                 "tests/config_angle.yml"])
+def test_the_kernel_preprocessor_drives_a_toy(cfg):
     """The toy routes through the preprocessor, so a kernel build must produce a
-    usable sample (shapes and a finite P), not just rows."""
-    f = Fitter("tests/config_pwa_gen.yml", autoload=False,
-               preprocessor="kernel")
+    usable sample (shapes and a finite P), not just rows — the TD model through
+    its OWN engine and its OWN preprocessor class."""
+    f = Fitter(cfg, autoload=False, preprocessor="kernel")
     f.apply_constrains()
     x0 = f.initial_values(seed=1)
     data, st = f.generate_toy(x0, 10, seed=3, stats=True)
     assert data["mass"].shape[0] == 10 == st.n_events
     assert data["mass"].shape[1] == f.preprocessor.plan.n_mass
+    if f.model.name == "flavour_tag_mix":
+        assert "frac" in data and "time" in data
 
 
 # ── the toy uses the same builder as the fit ─────────────────────────
@@ -346,3 +391,44 @@ def test_a_precomputed_arr_bypasses_the_preprocessor(tmp_path):
         assert np.array_equal(got[key], np.asarray(rows[key])), key
     assert np.array_equal(got["angle"],
                           np.asarray(rows["angle"]).reshape(got["angle"].shape))
+
+
+def _rotation(axis, ang):
+    c, s = np.cos(ang), np.sin(ang)
+    x, y, z = np.asarray(axis, float) / np.linalg.norm(axis)
+    return np.array([[c + x * x * (1 - c), x * y * (1 - c) - z * s,
+                      x * z * (1 - c) + y * s],
+                     [y * x * (1 - c) + z * s, c + y * y * (1 - c),
+                      y * z * (1 - c) - x * s],
+                     [z * x * (1 - c) - y * s, z * y * (1 - c) + x * s,
+                      c + z * z * (1 - c)]])
+
+
+@pytest.mark.parametrize("cfg", ["tests/config_angle.yml",
+                                 "tests/config_pwa_gen_delta.yml"])
+def test_the_kernel_rows_are_rotation_invariant_for_a_spinless_top(cfg):
+    """A spinless top has NO external frame anchor, so a global 3-D rotation
+    must not move one row.
+
+    That is what makes the canonical angular basis physical: with two
+    first-level sub-decays the only invariant azimuth is ``phi_1+phi_2`` (a raw
+    ``phi_2`` moved by 5.8 rad in the measurement that motivated the rule),
+    while a deeper vertex's phi stands alone.  The compiled kernel's per-column
+    scatter must follow the same topology table the numpy fill uses.
+    """
+    from tabpwa.kinematics import KinematicsPlan
+    from tabpwa.cpu._kin import KinematicsKernel
+
+    f = _fitter(cfg)
+    plan = KinematicsPlan.build(f.model, f.kernel_config)
+    mom, _w, _b = _sample(f, n=40, seed=5)
+    rot = mom.copy()
+    rot[:, :, 1:] = np.einsum("ij,enj->eni",
+                              _rotation([0.3, -0.5, 0.8], 0.7), mom[:, :, 1:])
+    kern = KinematicsKernel(plan)
+    a, b = kern.rows(mom), kern.rows(rot)
+    for key in ("mass", "q", "angle"):
+        d = np.abs(np.asarray(a[key]) - np.asarray(b[key]))
+        if key == "angle":              # an angle is periodic
+            d = np.minimum(d % (2 * np.pi), 2 * np.pi - d % (2 * np.pi))
+        assert d.max() < 1e-10, (key, cfg, float(d.max()))

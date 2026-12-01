@@ -103,7 +103,7 @@ DIGESTS = {
     "cuda/kernels_v5_pwa_s0e.cu":
         "642242a0c7910776ca27014937be77d722a722a1feee2a3b1b3260228ad8781c",
     "cpu/kernels_cpu_kin.c":
-        "2393b3dbb01bc1ea3f6c047dbb64c7b2a2fb29915d4d5ef30068f4e7d6fbeb25",
+        "47e4b9ec0b7840773a93ad09f885b334ac8d65189a2c20d57e39bbf9d3759198",
     "cpu/kernels_cpu_flat_pwa_gen.c":
         "b2bcd6650e959c3a18b82a3aa001c1ca7b9e799f20a7ca184337caccfd1b8896",
     "cpu/kernels_cpu_flat_pwa_gen_cached.c":

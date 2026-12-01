@@ -421,3 +421,69 @@ def test_cg_treats_an_out_of_range_projection_as_zero():
     assert cg(1, 0, 0, -1, 1, -1) == 0.0
     assert cg(1, 1, 1, 0, 0, 1) == 0.0
     assert cg(1, 2, 1, 0, 1, 2) == 0.0
+
+
+def test_canonical_variables_follow_the_topology():
+    """A spinless top has no external frame anchor: the global azimuth is
+    gauged away, and the ONE column that changes is the sibling's.
+
+    Measured by rotating events globally: ``theta_v`` is invariant for ``v>=1``;
+    a vertex whose PARENT is the top has a FRAME-DEPENDENT phi, a deeper one an
+    INVARIANT phi.  Dropping ``phi_1`` (the gauge) therefore adds it to its
+    SIBLING's phi, and nothing else: ``B -> R1 R2`` has one such column,
+    ``B -> R1 a, R1 -> R2 b`` has none.  A spinning top is anchored by the beam:
+    every phi is physical and kept raw.
+    """
+    from types import SimpleNamespace
+
+    from tabpwa.helicity_angle import (canonical_variables, phi_mix_for_chain,
+                                       vertex_parents)
+    from tabpwa.config_loader import Config
+
+    def chain(seq):
+        return SimpleNamespace(
+            top=seq[0][0],
+            decays=[SimpleNamespace(core=SimpleNamespace(name=c),
+                                    outs=[SimpleNamespace(name=o) for o in outs])
+                    for c, outs in seq])
+
+    # the LAYOUT is topology-independent
+    assert canonical_variables(3, top_j0=True) == \
+        [(2, 'phi'), (1, 'theta'), (2, 'theta')]
+    assert canonical_variables(4, top_j0=True) == \
+        [(2, 'phi'), (3, 'phi'), (1, 'theta'), (2, 'theta'), (3, 'theta')]
+    assert canonical_variables(2, top_j0=True) == [(1, 'theta')]
+    # a spinning top keeps every vertex's angles, phi block first
+    assert canonical_variables(3, top_j0=False) == \
+        [(0, 'phi'), (1, 'phi'), (2, 'phi'),
+         (0, 'theta'), (1, 'theta'), (2, 'theta')]
+
+    # the phi-sum COLUMN, per topology
+    sib3 = chain([('B', ['R1', 'R2']), ('R1', ['a', 'b']), ('R2', ['c', 'd'])])
+    assert vertex_parents(sib3) == [-1, 0, 0]
+    assert phi_mix_for_chain(sib3, True) == 0        # phi_1 + phi_2
+    nest3 = chain([('B', ['R1', 'a']), ('R1', ['R2', 'b']), ('R2', ['c', 'd'])])
+    assert vertex_parents(nest3) == [-1, 0, 1]
+    assert phi_mix_for_chain(nest3, True) == -1      # deeper phi alone
+    one = chain([('B', ['R1', 'a']), ('R1', ['b', 'c'])])
+    assert phi_mix_for_chain(one, True) == -1        # one first-level vertex
+    # nv=4: the top splits into R1 AND R2, R1 -> R3; the SUM lands on vertex 3's
+    # column (index 1), NOT on the first phi column
+    sib4 = chain([('B', ['R1', 'R2']), ('R1', ['R3', 'x']),
+                  ('R3', ['a', 'b']), ('R2', ['c', 'd'])])
+    assert vertex_parents(sib4) == [-1, 0, 1, 0]
+    assert phi_mix_for_chain(sib4, True) == 1        # phi_1 + phi_3
+    assert phi_mix_for_chain(sib4, False) == -1      # spinning top: raw
+
+    # a repeated core NAME is consumed from a per-name queue, like
+    # decay_chain_to_tree — the last index is NOT the parent
+    rep = chain([('B', ['rho', 'rho']), ('rho', ['a', 'b']),
+                 ('rho', ['c', 'd'])])
+    assert vertex_parents(rep) == [-1, 0, 0]
+
+    # the shipped 4pi fixture: one sibling topology beside two nested ones
+    cfg = Config("tests/config_angle.yml")
+    chains = {int(cfg.topo_index[ch.topo_id()]): ch
+              for _, ch in cfg.full_decay.get_partial_waves()}
+    mixes = {t: phi_mix_for_chain(ch, True) for t, ch in chains.items()}
+    assert mixes[0] == 0 and mixes[1] == -1 and mixes[2] == -1

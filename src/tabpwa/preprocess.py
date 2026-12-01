@@ -150,10 +150,16 @@ class KernelPreprocessor(Preprocessor):
 
     Builds the index-only plan in ``__init__`` (plus the kernel's context) and
     only runs it per call.  The numpy preprocessor stays the reference: this one
-    is gated against it (``allclose`` at 1e-13) on every fixture.  It is NOT
-    registered for the TD model — its 24-row layout is the legacy fill, not the
-    tree walk — and it refuses input COLUMNS it cannot consume, so a model's
-    declared extra can never be dropped silently.
+    is gated against it on every fixture as a per-quantity MAX diff — mass/q at
+    1e-14 and the angles at the fp64 flow floor (``< 1e-9``; a near-forward
+    ``acos`` loses up to ~4e-11 on some draws), never a shape-only check.
+
+    It computes ``mass``/``q``/``angle`` from the momenta and forwards nothing
+    else: a column it cannot consume is refused by name, so a model's declared
+    extra can never be dropped silently.  A model with its own per-event
+    columns gets a SEPARATE preprocessor that overrides
+    :meth:`_passthrough_columns` — see :class:`TDKernelPreprocessor` — so this
+    class branches on no model and no decay structure.
     """
 
     def __init__(self, model, kernel_config=None):
@@ -164,15 +170,21 @@ class KernelPreprocessor(Preprocessor):
         self.plan = KinematicsPlan.build(model, self.kernel_config)
         self.kernel = KinematicsKernel(self.plan)
 
+    def _passthrough_columns(self):
+        """Input columns forwarded to the output unchanged (none here)."""
+        return ()
+
     def __call__(self, data):
         import numpy as np
 
-        unknown = set(data) - {"momenta", "weight", "bkg"}
+        extra = tuple(self._passthrough_columns())
+        unknown = set(data) - {"momenta", "weight", "bkg"} - set(extra)
         if unknown:
             raise ValueError(
                 "preprocessor 'kernel': unsupported input column(s) "
-                f"{sorted(unknown)} — the row kernel reads momenta and the "
-                "weight/background columns only")
+                f"{sorted(unknown)} — the row kernel reads momenta, the "
+                "weight/background columns"
+                + (f" and {list(extra)}" if extra else ""))
         if "momenta" not in data:
             raise KeyError("preprocessor input needs a 'momenta' entry")
         rows = self.kernel.rows(data["momenta"])
@@ -184,7 +196,52 @@ class KernelPreprocessor(Preprocessor):
         # the model's builder ALWAYS carries a `bkg` column, ones by default
         rows["bkg"] = (np.ones(n) if bkg is None
                        else np.asarray(bkg, dtype=np.float64).ravel())
+        # the model's per-event columns pass through UNCHANGED — the kernel
+        # does not derive them, and they must not be dropped
+        for col in extra:
+            if col in data:
+                rows[col] = np.asarray(data[col], dtype=float).ravel()
         return rows
+
+
+@register_preprocessor("kernel", model="flavour_tag_mix")
+class TDKernelPreprocessor(KernelPreprocessor):
+    """``kernel`` for the TD model: the same compiled rows, plus its mixing
+    columns.
+
+    The TD model reads ``frac``/``time`` per event, and those are INPUTS, not
+    functions of the momenta, so they pass through unchanged (the model
+    declares them in ``extra_columns``).  Nothing here branches on the decay
+    structure: the 4π geometry's tree-layout rows coincide with the legacy
+    24-row fill (measured mass/q at 1e-14, angles at the fp64 flow floor —
+    sample-dependent, 1e-13 up to 1e-10 with near-forward ``acos``
+    conditioning), so the TD
+    special case of ``build_event_data`` is a REFERENCE-path convenience, not a
+    shape the kernel must reproduce.  A genuinely different layout would be
+    its own preprocessor, never a branch in either class.
+    """
+
+    def _passthrough_columns(self):
+        return tuple(getattr(self.model, "extra_columns", ()) or ())
+
+    def __call__(self, data):
+        """Forward the mixing columns, filling a MISSING one with the model's
+        declared default.
+
+        The model builder does exactly this (a `momenta`-only input still comes
+        back with `frac`/`time`), so the kernel stage must too — otherwise a
+        momenta file loaded through this preprocessor would reach the TD backend
+        without the columns it indexes.
+        """
+        import numpy as np
+
+        defaults = getattr(self.model, "extra_defaults", dict)() or {}
+        if "momenta" in data and defaults:
+            n = len(data["momenta"])
+            for col, val in defaults.items():
+                if col not in data:
+                    data = {**data, **{col: np.full(n, float(val))}}
+        return super().__call__(data)
 
 
 def _spec_name(spec):

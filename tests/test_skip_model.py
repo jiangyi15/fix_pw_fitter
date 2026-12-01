@@ -467,6 +467,7 @@ KC_BEFORE = {
         'n_perm': 'f0a0278e4372459c',
         'n_proj': '7c9fa136d4413fa6',
         'n_proj_base': '7c9fa136d4413fa6',
+        'phi_mix': 'fdb111f830a3cb03',
         'top_j0': '4bf5122f344554c5',
         'variables': 'db695389e134f7ec',
     },

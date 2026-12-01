@@ -451,3 +451,150 @@ def test_cascade_two_decaying_daughters_spinful_finals(tmp_path):
     assert len(kc["angle_k"]) > 0
     # single active topology -> NO alignment angles: only the 6 vertex angles
     assert kc["angle_k"].shape[1] == 6
+
+
+def _circ(d):
+    """Worst circular distance: a 2π offset is the same angle."""
+    d = np.abs(d) % (2 * np.pi)
+    return float(np.minimum(d, 2 * np.pi - d).max())
+
+
+def test_the_4pi_tree_fill_matches_the_time_dependent_layout():
+    """The tree fill must supply exactly the columns the legacy 24-row TD
+    layout does (that layout IS the production convention, and it is what the
+    angular monomial gauge — drop ``phi_1`` — expresses).
+
+    ``config_angle`` mixes a SIBLING topology with two NESTED ones, and the
+    frame-dependent azimuth differs between them: the LAYOUT is shared, while
+    ``phi_mix`` names the ONE phi column that carries ``phi_sibling + phi_1``
+    per topology (``-1`` = none).
+    """
+    from tabpwa.pwa_build import build_tree_event_data
+    model = build_amplitude_model("tests/config_angle.yml")
+    kc = model.build_kernel_config()
+    nf = len(model.finals)
+    rs = np.random.RandomState(3)
+    mom = rs.uniform(-1, 1, size=(25, nf, 4))
+    mom[:, :, 0] = np.sum(np.abs(mom[:, :, 1:]), axis=-1) + 0.4
+
+    chains = {int(model.topo_index[ch.topo_id()]): ch
+              for _, ch in model.full_decay.get_partial_waves()}
+    tree = np.asarray(build_tree_event_data(model, kc, chains, mom)["angle"])
+
+    # both take momenta in `finals` order — the model builder reorders into the
+    # legacy fill's own column order internally
+    legacy = np.asarray(model.build_event_data(
+        mom, kc, frac=np.full(25, 0.5), time=np.zeros(25))["angle"])
+    assert tree.shape == legacy.shape == (25, 24, 3)
+    # the fp64 angle flow floor (a near-forward `acos` loses ~1e-11 on some
+    # draws); the two layouts are the SAME computation otherwise
+    assert _circ(tree - legacy) < 1e-9
+
+    # the column list is topology-independent; the SUM column is per topology
+    assert kc["variables"] == [(2, "phi"), (1, "theta"), (2, "theta")]
+    assert kc["phi_mix"] == [0, -1, -1]
+    # a spinning top has no gauge freedom: no phi-sum column at all
+    kc_j1 = build_amplitude_model("tests/config_pwa.yml").build_kernel_config()
+    assert "phi_mix" not in kc_j1
+    assert kc_j1["variables"] == [(0, "phi"), (1, "phi"),
+                                  (0, "theta"), (1, "theta")]
+
+
+# A spin-0 SIBLING chain with FOUR vertices: the top splits into R1 and R2,
+# and R1 -> R3.  The redundancy that ``nv == 3`` cannot expose is that the
+# dropped ``phi_1`` belongs to the SIBLING, which here is NOT the first kept
+# phi column (vertex 3 owns column 1, vertex 2 owns column 0).
+def _sibling_nv4(top_j=0, amp_model="pwa"):
+    return {
+        "amp_model": amp_model,
+        "data": {"dat_order": ["a", "b", "c", "d", "x"]},
+        "decay": {"B": ["R1", "R2"], "R1": ["R3", "x"],
+                  "R3": ["a", "b"], "R2": ["c", "d"]},
+        "particle": {
+            "$top": "B", "$finals": ["a", "b", "c", "d", "x"],
+            "R1": ["r1"], "R2": ["r2"], "R3": ["r3"],
+            "B": {"J": top_j, "P": -1, "mass": 5.28},
+            "a": {"J": 0, "P": -1, "mass": 0.13957},
+            "b": {"J": 0, "P": -1, "mass": 0.13957},
+            "c": {"J": 0, "P": -1, "mass": 0.49368},
+            "d": {"J": 0, "P": -1, "mass": 0.49368},
+            "x": {"J": 0, "P": -1, "mass": 0.54786},
+            "r1": {"J": 2, "P": -1, "mass": 1.5, "width": 0.1,
+                   "model": "BWR"},
+            "r2": {"J": 1, "P": -1, "mass": 1.2, "width": 0.1,
+                   "model": "BWR"},
+            "r3": {"J": 1, "P": -1, "mass": 0.8, "width": 0.1,
+                   "model": "BWR"},
+        },
+    }
+
+
+@pytest.mark.parametrize("amp_model", ["pwa", "pwa_gen"])
+def test_the_sibling_phi_sum_lands_on_the_right_column(amp_model):
+    """``matrix_angle`` evaluated at the fill's columns must equal the numeric
+    helicity amplitude — for nv=3 AND nv=4.
+
+    This is the gate the rotation test cannot be: a phi-sum written into the
+    WRONG column is still rotation-invariant.  Measured on the nv=4 shape, the
+    old "sum first" layout is off by 0.38 while the sibling's own column reads
+    3e-15.
+    """
+    import math
+
+    from tabpwa.helicity_angle import amplitude, decay_chain_to_tree, \
+        tree_vertices
+
+    worst = 0.0
+    # the fixture finals are all spin-0 and the top is J=0, so every leaf
+    # helicity is 0 and `top_states` is `[0]` (P=1)
+    for source in ("tests/config_angle.yml",
+                   _sibling_nv4(amp_model=amp_model)):
+        model = build_amplitude_model(source)
+        kc = model.build_kernel_config()
+        mix = kc.get("phi_mix") or [-1] * int(model.n_topo)
+        waves = model.full_decay.get_partial_waves()
+        n_leaf = len(model.finals)
+        rng = np.random.RandomState(7)
+        for kk, (ls, ch) in enumerate(waves):
+            tree = decay_chain_to_tree(ch)
+            nv = len(tree_vertices(tree))
+            tid = int(model.topo_index[ch.topo_id()])
+            for _ in range(20):
+                ang = {v: (rng.uniform(0, 2 * math.pi),
+                           math.acos(rng.uniform(-1, 1)))
+                       for v in range(nv)}
+                x = [ang[v][0] if kind == "phi" else ang[v][1]
+                     for (v, kind) in kc["variables"]]
+                if mix[tid] >= 0:                 # the fill's own convention
+                    acc = ang[mix[tid] + 2][0] + ang[1][0]
+                    x[mix[tid]] = (acc + math.pi) % (2 * math.pi) - math.pi
+                for p, lam in enumerate(kc.get("top_states") or [0]):
+                    col = p * len(waves) + kk
+                    val = 0j
+                    for b in range(len(kc["angle_index"])):
+                        fac = 1.0
+                        for j in range(kc["angle_k"].shape[1]):
+                            fac *= math.cos(kc["angle_k"][b, j] * x[j]
+                                            + kc["angle_b"][b, j])
+                        val += fac * kc["matrix_angle"][b, col]
+                    eng = amplitude(tree, tuple(ls), ang, lam, (0,) * n_leaf)
+                    worst = max(worst, abs(val - eng))
+    assert worst < 1e-12, worst
+
+
+def test_the_kc_free_fill_derives_the_same_phi_mix():
+    """A caller with no kernel config (`scripts/convert_pwa_data_npz.py`) must
+    fill the same columns as one with it — including the per-topology phi sum,
+    which the kc-free branch derives from each chain."""
+    from tabpwa.pwa_build import build_tree_event_data
+    model = build_amplitude_model("tests/config_angle.yml")
+    kc = model.build_kernel_config()
+    nf = len(model.finals)
+    rs = np.random.RandomState(1)
+    mom = rs.uniform(-1, 1, size=(12, nf, 4))
+    mom[:, :, 0] = np.sum(np.abs(mom[:, :, 1:]), axis=-1) + 0.4
+    chains = {int(model.topo_index[ch.topo_id()]): ch
+              for _, ch in model.full_decay.get_partial_waves()}
+    with_kc = np.asarray(build_tree_event_data(model, kc, chains, mom)["angle"])
+    without = np.asarray(build_tree_event_data(model, None, chains, mom)["angle"])
+    assert _circ(with_kc - without) < 1e-12

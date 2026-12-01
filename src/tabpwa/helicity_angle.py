@@ -695,15 +695,75 @@ def decay_chain_ls_sets(chain):
 #     [φ…, θ…]   (each block ordered by vertex)
 # which reproduces the old cache ordering (e.g. ρρ: [φ₂, θ₁, θ₂]).
 
-def canonical_variables(n_vertices, top_j0=True):
-    """Gauge-fixed canonical variable description.
+def vertex_parents(chain):
+    """Parent VERTEX index per vertex (``-1`` for the top), from the decays.
 
-    Returns a list of (vertex, 'phi'|'theta') describing the per-event angle
-    columns (phi block first, then theta block, each by vertex order).
+    Vertex index == position in ``chain.decays``, a DFS pre-order, so this is
+    the parent relation the canonical reduction needs: whether a vertex is a
+    FIRST-LEVEL daughter of the top or sits deeper.  The walk mirrors
+    :func:`decay_chain_to_tree` — a repeated core NAME is consumed from a
+    per-name queue in order — so a chain that reuses a resonance still gets the
+    right parent instead of the last index that name happens to occupy.
+    """
+    decays = list(chain.decays)
+    by_core = {}
+    for i, d in enumerate(decays):
+        by_core.setdefault(d.core.name, []).append(i)
+    parents = [-1] * len(decays)
+
+    def build(name, parent):
+        idx = by_core[name].pop(0)
+        parents[idx] = parent
+        for o in decays[idx].outs:
+            if by_core.get(o.name):
+                build(o.name, idx)
+
+    build(decays[0].core.name, -1)
+    return parents
+
+
+def phi_mix_for_chain(chain, top_j0=None):
+    """The phi-block column that reads ``phi_sibling + phi_1`` (or ``-1``).
+
+    A spinless top has no external frame anchor: the one global azimuth
+    rotation can be spent zeroing vertex 1's phi, and that rotation shifts its
+    SIBLING (the other vertex whose parent is the top) by ``+phi_1``.  Every
+    DEEPER phi is invariant, so exactly ONE kept column changes — the sibling's
+    — and every other column is untouched.  ``B -> R1 R2`` has that sibling,
+    ``B -> R1 a, R1 -> R2 b`` does not.  A spinning top is anchored by the beam
+    and mixes nothing.
+
+    Returns the COLUMN INDEX into :func:`canonical_variables` (whose phi block
+    is ``phi_2, phi_3, ...``, so vertex ``v`` owns column ``v - 2``), or ``-1``.
+    """
+    if top_j0 is None:
+        top_j0 = to_spin(chain.decays[0].core.J) == 0
+    if not top_j0:
+        return -1
+    parents = vertex_parents(chain)
+    first = [v for v in range(1, len(chain.decays)) if parents[v] == 0]
+    if len(first) < 2:                    # one first-level resonance (or none)
+        return -1
+    return first[1] - 2                   # vertex v's phi column is v - 2
+
+
+def canonical_variables(n_vertices, top_j0=True):
+    """The canonical per-event angle columns, ``[(vertex, 'phi'|'theta'), …]``.
+
+    A spinless top has no external frame anchor, so the global azimuth is
+    gauged away: ``phi0``, ``theta0`` and ``phi1`` are dropped and the columns
+    are ``phi_2 … phi_{n-1}, theta_1 … theta_{n-1}``.  The ``phi_1`` that was
+    dropped is not lost — the frame rotation that zeroes it adds it to its
+    SIBLING's phi, which :func:`phi_mix_for_chain` reports as the ONE column to
+    sum.  With a SPINNING top the beam/polarisation is the anchor: every vertex
+    keeps both angles (phi block first, then theta block).
+
+    The layout is topology-INDEPENDENT (a binary tree's vertex count is fixed
+    by its final count); only the phi-sum column varies per topology.
     """
     natural = [(v, k) for v in range(n_vertices) for k in ('phi', 'theta')]
     if top_j0:
-        natural = natural[3:]          # drop φ0, θ0, φ1
+        natural = natural[3:]              # drop phi0, theta0, phi1
     phis = [(v, k) for (v, k) in natural if k == 'phi']
     thetas = [(v, k) for (v, k) in natural if k == 'theta']
     return phis + thetas

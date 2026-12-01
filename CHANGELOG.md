@@ -26,9 +26,14 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   five-final config (0.55 Mev/s numpy → 3.55 single-thread = 6.5×, 44 Mev/s at
   16 threads = 80×, 5·10⁵ events); gated
   `allclose(rtol=atol=1e-12)` on seven fixture shapes, including five finals
-  (three levels), identical/CP blocks and a `J=1/2` final.  It refuses the
-  ALIGNMENT case (spinful finals shared by more than one active topology, where
-  the numpy fill appends Euler columns) and is not registered for the TD model.
+  (three levels), identical/CP blocks, a `J=1/2` final and the TD 4π geometry.
+  It refuses the ALIGNMENT case (spinful finals shared by more than one active
+  topology, where the numpy fill appends Euler columns).  The TD model gets a
+  SEPARATE class under the same name (`kernel`), `TDKernelPreprocessor`, which
+  adds nothing but the model's declared per-event columns (`frac`/`time`) as a
+  pass-through — the base class branches on no model and no structure, and no
+  `B→4π` rule is needed because the tree rows already coincide with the legacy
+  24-row fill.
   A node's subtree sum is now SORTED (both the numpy path and the kernel):
   `_subtree_sets` returns a set, so an unsorted sum followed `PYTHONHASHSEED` and
   an inner 4-momentum (hence `mass`/`q`, the barrier factors and the last bits
@@ -47,7 +52,8 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   config is optional and resolved lazily).  A precomputed `{prefix}_arr` sample
   bypasses it; both toy engines (the generic accept–reject/background loop and
   the TD `toy_generator`) use the same builder, so a toy's rows cannot come from
-  a different layout than the fit's.  Fixture `tests/test_preprocessor.py`; the two config values that
+  a different layout than the fit's (the TD engine's `dat_order → finals` column
+  mapping is part of that — see Fixed).  Fixture `tests/test_preprocessor.py`; the two config values that
   named a phantom stage are corrected (`p4_directly` is an amplitude-model
   alias; `strip` never existed).
 - Prebuilt kernels: `ensure()` now prefers a binary shipped beside the
@@ -410,6 +416,45 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- The spinless-top angle basis is now TOPOLOGY-AWARE, by ONE flag.
+  `canonical_variables` drops `phi0`/`theta0`/`phi1` for a spinless top and that
+  LAYOUT is topology-independent (a binary tree's vertex count is fixed by its
+  final count); the physics is a per-topology column, `phi_mix`.  A global
+  rotation shows why: `theta_v` is invariant for `v>=1`, a vertex whose parent
+  is the top has a FRAME-DEPENDENT phi and a deeper vertex an invariant phi, so
+  zeroing `phi_1` (the gauge) adds it to its SIBLING — the other vertex whose
+  parent is the top — and to nothing else.  `B -> R1 R2` has such a column,
+  `B -> R1 a, R1 -> R2 b` does not, and a spinning top mixes nothing.
+  `kc["phi_mix"]` is one int per topology (`-1` = none, emitted only when some
+  topology mixes); the fill, the compiled plan and the kernel apply it to that
+  column, and `momenta_to_data`'s legacy layout is what the 4π fill matches
+  (1e-13 to 1e-11 depending on the draw — the fp64 angle flow floor, not a
+disagreement).  The column is NOT "sum first":
+  on a measured nv=4 shape the sibling owns column 1, `phi_2` stays in column 0,
+  and "sum first" is off by 0.38 against the numeric amplitude while this layout
+  is off by 3e-15.  Only a spin-0 sibling config's tree-path numbers move.
+  Gates: the unit in `tests/test_helicity_angle.py`; the tree-vs-legacy
+  equality and `matrix_angle`-vs-`amplitude` at the fill's own columns for nv=3
+  AND nv=4 (a wrong column is still rotation-invariant, so the rotation gate
+  cannot see it) in `tests/test_pwa_build.py`; and the global-rotation
+  invariance of the compiled kernel rows (J=0 fixtures) in
+  `tests/test_preprocessor.py`.
+- `FlavourTagMix.build_event_data`'s legacy 4π branch read its input columns in
+  the WRONG order: every `build_event_data` takes momenta in `finals` order (the
+  loader reorders the file into it), while `momenta_to_data` documents the
+  file's order (`data.dat_order`).  When those differ — as in `config_angle`
+  (`finals` = `[pip1, pip2, pim1, pim2]`, `dat_order` = `[pip1, pim1, pip2,
+  pim2]`) — the momenta route silently mixed the two pairs.  It now reorders
+  `finals` → `dat_order` before the legacy fill.  The TD toy engine
+  (`toy_generator`) applied the same fix on its own hand-off: it emits the
+  generator's documented order, so it now maps into `finals` order before the
+  preprocessor — without that the rows it returned described the column-swapped
+  momenta (measured: mass off by 3.7, angle by 6.3), which
+  `tests/test_gen_toy.py::test_the_td_toy_rows_describe_the_momenta_it_returns`
+  now pins.  Its `bkg` SHAPE default is
+  also ones now, matching the tree branch and the toy (only `momenta_to_data`'s
+  own `bkg_raw` keeps zeros), so switching `preprocessor: numpy` ↔ `kernel`
+  cannot change the background column.
 - The CPU build could certify a STALE library as current.  The hash file is
   keyed by the source, and `python -m tabpwa.cpu.build` built
   `libcpu_kernels_cpu_v3.so` while the `cpu_v3`/`cpu64_v3` loader loaded

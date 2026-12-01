@@ -112,6 +112,26 @@ def _build_params(fitter, fit_result=None, param_dict=None, x0=None):
     return fitter._kernel_builder.forward(resolved)
 
 
+def _to_finals_order(fitter, momenta):
+    """Reorder momenta from ``data.dat_order`` into ``model.finals`` order.
+
+    The generator emits the documented pion order (the config's ``dat_order``),
+    while ``build_event_data`` / the preprocessor take ``finals`` order — the
+    SAME mapping ``Fitter.load_momenta_conf`` applies to a file.  Without it the
+    toy's rows and the momenta it returns would describe different samples.
+    """
+    order = ((getattr(getattr(fitter, "config", None), "dic", None) or {})
+             .get("data") or {}).get("dat_order") or list(fitter.model.finals)
+    finals = [str(f) for f in fitter.model.finals]
+    order = [str(x) for x in order]
+    if len(order) != len(finals) or sorted(order) != sorted(finals):
+        raise ValueError(
+            f"toy: data.dat_order {order} does not match the finals {finals}")
+    if order == finals:
+        return momenta
+    return momenta[:, [order.index(f) for f in finals]]
+
+
 def toy_generate(fitter, n_events, fit_result=None, param_dict=None,
                  seed=None, oversample=20, compute_batch=50000,
                  p_max_margin=1.3, max_loops=None, stall_loops=1000,
@@ -228,9 +248,11 @@ def toy_generate(fitter, n_events, fit_result=None, param_dict=None,
             time_a = _override(time, n, "time")
         # the SAME builder the fit reads (a registered preprocessor may differ
         # from the model's default one); the toy's buffer keeps its legacy
-        # ``bkg_raw`` name, so the rows are byte-identical to before
-        data = dict(fitter.preprocessor({"momenta": momenta, "frac": frac_a,
-                                         "time": time_a}))
+        # ``bkg_raw`` name.  The momenta are mapped into `finals` order first —
+        # they are built in the generator's documented (dat_order) order, which
+        # the row builder does not take.
+        data = dict(fitter.preprocessor({"momenta": _to_finals_order(fitter, momenta),
+                                         "frac": frac_a, "time": time_a}))
         data["bkg_raw"] = data.pop("bkg", np.zeros(n))
         handle = fitter.backend.load_data(data)
         try:
@@ -324,9 +346,10 @@ def toy_generate(fitter, n_events, fit_result=None, param_dict=None,
     momenta = np.concatenate(parts["momenta"])
     P = np.concatenate(parts["P"])
     n = len(momenta)
-    data = dict(fitter.preprocessor({"momenta": momenta,
-                                     "frac": np.concatenate(parts["frac"]),
-                                     "time": np.concatenate(parts["time"])}))
+    data = dict(fitter.preprocessor(
+        {"momenta": _to_finals_order(fitter, momenta),
+         "frac": np.concatenate(parts["frac"]),
+         "time": np.concatenate(parts["time"])}))
     data["bkg_raw"] = data.pop("bkg", np.zeros(n))   # the toy buffer's name
 
     P_final = np.real(np.asarray(P)).astype(float)

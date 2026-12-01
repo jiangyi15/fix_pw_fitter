@@ -10,6 +10,8 @@
  *                    it (leaves and nodes, ALWAYS in local slots)
  *   leaf[]           per topology: the chain's leaf order, as final-state columns
  *   var_vertex/kind  per angle column: which vertex, phi or theta
+ *   phi_mix          per topology: the ONE phi column that also adds phi_1
+ *                    (a spinless sibling topology), or -1
  *   blk_order/cp     per identical/CP block: the column permutation and parity
  *
  * Conventions reproduced EXACTLY from the numpy path: the CM boost, the child
@@ -32,7 +34,8 @@ typedef struct {
     const int *node_count;      /* per topology: number of nodes                  */
     const int *ch0, *ch1;       /* per node                                       */
     const int *sub_first, *sub_len, *sub_slot;   /* per node, local slots        */
-    const int *var_vertex, *var_kind;            /* per angle column             */
+    const int *var_vertex, *var_kind;           /* per column                   */
+    const int *phi_mix;                         /* per topology, -1 = no sum    */
     const int *blk_order;       /* (n_blocks * n_finals)                          */
     const int *blk_cp;          /* n_blocks                                       */
 } kin_plan;
@@ -253,10 +256,20 @@ static void one_event(const kin_plan *P, const double *momenta,
                 q_b[tid * P->n_decay + i] = two_body_p(Mp, ma, mc);
             }
             walk(P, base, base, nf, p4, T, phi, theta);
-            for (int j = 0; j < P->n_comp; ++j)
-                ang_b[tid * P->n_comp + j] =
-                    P->var_kind[j] ? theta[P->var_vertex[j]]
-                                   : phi[P->var_vertex[j]];
+            for (int j = 0; j < P->n_comp; ++j) {
+                const int kind = P->var_kind[j];
+                double v = kind ? theta[P->var_vertex[j]]
+                                : phi[P->var_vertex[j]];
+                /* the sibling's column reads phi_sibling + phi_1: zeroing
+                   phi_1 by a global rotation adds it to its sibling */
+                if (!kind && j == P->phi_mix[tid]) {
+                    v = v + phi[1];
+                    v = v + M_PI;
+                    v = v - 2.0*M_PI*floor(v/(2.0*M_PI));
+                    v = v - M_PI;
+                }
+                ang_b[tid * P->n_comp + j] = v;
+            }
         }
     }
 }

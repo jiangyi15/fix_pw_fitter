@@ -809,8 +809,9 @@ p4_directly` (an amplitude-MODEL alias) is gone, and `config_angle.yml`'s
 `[default, strip]` is `numpy` — `strip` never existed, and a list is now a
 pipeline rather than "first entry wins".  Fixture `tests/test_preprocessor.py`.
 
-**The compiled row kernel is the `kernel` registration** (`pwa` and `pwa_gen`
-only; `cpu/kernels_cpu_kin.c` + `cpu/_kin.py`): `KinematicsPlan.build(model)`
+**The compiled row kernel is the `kernel` registration** (`cpu/kernels_cpu_kin.c`
++ `cpu/_kin.py`), for `pwa`, `pwa_gen` and — as a SEPARATE class under the same
+name, `TDKernelPreprocessor` — `flavour_tag_mix`: `KinematicsPlan.build(model)`
 turns the model into INDICES (leaf order, node children, subtree members, block
 permutations, angle columns) and the C kernel evaluates `mass`/`q`/`angle` for a
 batch — the mass/q from the tree, the angles by the same triad/boost walk as
@@ -820,8 +821,29 @@ FIVE-final config (three levels, `n_res=2`), the pwa five-final path and a
 `J=1/2` final.  It refuses only what the numpy fill would SHAPE differently: the
 ALIGNMENT case — spinful finals shared by MORE THAN ONE ACTIVE topology
 (`kinematics.needs_alignment_columns`, the same predicate as
-`pwa_event_data_tree`'s `need_align`) — and it is not registered for the TD
-model (its 24-row layout is the legacy fill).  Measured on the five-final
+`pwa_event_data_tree`'s `need_align`).  The base class branches on no model and
+no structure; `TDKernelPreprocessor` (registered as `kernel` for the TD model)
+only adds the model's DECLARED per-event columns (`extra_columns`, i.e.
+`frac`/`time`) as a pass-through — a column the model declares nothing about is
+refused by name, so a declared extra is never dropped silently; a MISSING one
+is filled with the model's own default (`extra_defaults`, the TD `frac` 0.5 /
+`time` 0.0), so a `momenta`-only file loads and the key set is the model
+builder's.  The TD 4π geometry needs no branch: its tree-layout rows coincide
+with the legacy 24-row fill (measured mass/q at 1e-14, angles circular
+1.6e-13 on a 30-event sample, the same `(n,48)/(n,72)/(n,24,3)` shapes), and a
+genuinely different layout would be its own preprocessor.
+`FlavourTagMix.build_event_data` now reorders its input from `finals` order
+(the contract every `build_event_data` shares, and what the loader passes) into
+`data.dat_order` before the legacy fill — the 4π momenta route silently read the
+columns in the wrong order whenever `dat_order != finals` — and its legacy
+branch defaults the `bkg` SHAPE to ones like the tree branch and the toy (only
+`momenta_to_data`'s own `bkg_raw` keeps zeros).  The TD toy engine
+(`toy_generator`, the one caller that did NOT go through the loader) applies the
+same `dat_order -> finals` mapping before handing its momenta to the
+preprocessor: without it the rows it built described the column-swapped momenta,
+which the `momenta_to_data(ev["momenta"])` gate in `tests/test_gen_toy.py` now
+pins.
+Measured on the five-final
 config at 5·10⁵ events, same process, min-of-5: numpy 0.55 Mev/s (it is
 single-threaded); kernel **6.5× per core** (3.55 Mev/s at `OMP_NUM_THREADS=1`)
 and **80× at 16 threads** (44 Mev/s) — the ratio is threading plus the compiled
@@ -1639,6 +1661,34 @@ policy/kernel config through it.
   construction (`n_angle_total = max(angle_index)+1`), so the TD kernel's
   config-driven contract (`reshape` + slice to `n_mass` /
   `n_angle_total·n_angle_comp`) is met for any declared topology.
+
+**The canonical angle basis is TOPOLOGY-AWARE**, by ONE flag.
+`helicity_angle.canonical_variables(nv, top_j0)` is the LAYOUT and is
+topology-independent (a binary tree's vertex count is fixed by its final
+count): a spinless top drops `phi0`/`theta0`/`phi1`, so the columns are
+`phi_2 … phi_{nv-1}, theta_1 … theta_{nv-1}`; a spinning top keeps every
+vertex (phi block first).  What varies per topology is
+`helicity_angle.phi_mix_for_chain` — the ONE phi column that reads
+`phi_sibling + phi_1`, or `-1`.  A spinless top has no external frame anchor
+(measured by rotating events globally): `theta_v` is invariant for every
+`v>=1`; a vertex whose PARENT is the top has a frame-dependent phi, a DEEPER
+vertex an invariant phi.  So the gauge that zeroes `phi_1` adds it to its
+SIBLING — the other vertex whose parent is the top — and to nothing else:
+`B -> R1 R2` has such a column, `B -> R1 a, R1 -> R2 b` does not, and a
+SPINNING top mixes nothing (the beam is the anchor: `phi0` physical, every phi
+raw).  The kc carries `phi_mix` (a list of ints, one per topology, `-1` = none;
+emitted only when some topology mixes) and the fill/plan/kernel apply it to
+that column — NOT "sum first": for `nv >= 4` the sibling may own column 1+
+(the measured nv=4 shape reads `phi_2` in column 0 and `phi_1+phi_3` in column
+1; the "sum first" order is off by 0.38 against the numeric amplitude, this one
+by 3e-15).  With that, the 4π tree fill matches the legacy 24-row TD layout on
+every block and topology (1e-13 to 1e-11 depending on the draw — the fp64
+angle flow floor, near-forward `acos` included), which is
+the angular monomials' own gauge.  Gate:
+`tests/test_pwa_build.py::test_the_sibling_phi_sum_lands_on_the_right_column`
+evaluates `matrix_angle` at the fill's columns and compares it with
+`helicity_angle.amplitude` for nv=3 AND nv=4 — a wrong column is still
+rotation-invariant, so the rotation test cannot see it.
 
 Block enumeration lives on the tree: `DecayTree.block_orders()` →
 `[(column order, is_cp), ...]` (order is arbitrary — all blocks share one

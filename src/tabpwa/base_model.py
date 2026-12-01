@@ -528,6 +528,33 @@ class BaseModel:
                           'k': k, 'b': b})
         return terms
 
+    def _angle_column_metadata(self):
+        """``(variables, phi_mix, top_j0)`` for this model's decay group.
+
+        The angle LAYOUT is topology-INDEPENDENT (a binary tree's vertex count
+        is fixed by its final count), so one column list serves every
+        topology.  What varies is the ONE phi column that carries
+        ``phi_sibling + phi_1`` for a spinless sibling topology
+        (``helicity_angle.phi_mix_for_chain``); ``phi_mix[tid]`` names it, or
+        ``-1``.  A topology that declares no partial wave is filled by its
+        pure-geometry duck chain, so the list must cover EVERY ``tid``.
+        """
+        from tabpwa.helicity_angle import (decay_chain_to_tree, tree_vertices,
+                                           canonical_variables, phi_mix_for_chain,
+                                           to_spin)
+        from tabpwa.pwa_build import _duck_chain_from_struct
+        waves = self.full_decay.get_partial_waves()
+        first = waves[0][1]
+        nv = len(tree_vertices(decay_chain_to_tree(first)))
+        topj0 = to_spin(first.decays[0].core.J) == 0
+        variables = canonical_variables(nv, top_j0=topj0)
+        chain_of = {int(self.topo_index[ch.topo_id()]): ch for _, ch in waves}
+        mix = []
+        for tid in range(int(self.n_topo)):
+            ch = chain_of.get(tid) or _duck_chain_from_struct(self, tid)
+            mix.append(phi_mix_for_chain(ch, top_j0=topj0))
+        return variables, mix, bool(topj0)
+
     def build_single_index(self):
         """Generic kernel-config base (any topology, any angle count, any
         number of spin projections p-major).
@@ -677,14 +704,10 @@ class BaseModel:
         # canonical per-event angle columns (phi-first) of the first chain —
         # the layout the event data builder must fill for pure-PWA models
         try:
-            from tabpwa.helicity_angle import (decay_chain_to_tree,
-                                               tree_vertices, canonical_variables,
-                                               to_spin)
-            first_chain = waves[0][1]
-            _nv = len(tree_vertices(decay_chain_to_tree(first_chain)))
-            _topj0 = to_spin(first_chain.decays[0].core.J) == 0
-            ret["variables"] = canonical_variables(_nv, top_j0=_topj0)
-            ret["top_j0"] = bool(_topj0)
+            ret["variables"], _mix, ret["top_j0"] = \
+                self._angle_column_metadata()
+            if any(_m >= 0 for _m in _mix):
+                ret["phi_mix"] = _mix
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
             # no partial-wave/``J`` metadata to derive the canonical variables
             # from.  Record WHY, so ``Fitter.angular_moments`` names the cause
@@ -781,7 +804,8 @@ class BaseModel:
         # duplicated matrix_angle columns are identical copies (the angular
         # difference per projection is filled in later).
         ret["n_proj"] = P
-        for meta in ("ck_map", "variables", "top_j0", "n_proj_base"):
+        for meta in ("ck_map", "variables", "phi_mix", "top_j0",
+                     "n_proj_base"):
             if meta in base:
                 ret[meta] = base[meta]
 
