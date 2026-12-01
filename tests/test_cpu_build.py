@@ -21,6 +21,7 @@ LOADERS = {
     "tabpwa.cpu._v3": "kernels_cpu_v3.c",
     "tabpwa.cpu._pwa_s0c": "kernels_cpu_pwa_s0c.c",
     "tabpwa.cpu._pwa_v5": "kernels_cpu_pwa_v5.c",
+    "tabpwa.cpu._kin": "kernels_cpu_kin.c",
     "tabpwa.cpu.flat_pwa_gen_backend": "kernels_cpu_flat_pwa_gen.c",
     "tabpwa.cpu.flat_pwa_gen_cached_backend":
         "kernels_cpu_flat_pwa_gen_cached.c",

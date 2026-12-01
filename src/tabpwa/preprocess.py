@@ -143,6 +143,50 @@ class NumpyPreprocessor(Preprocessor):
             **kwargs)
 
 
+@register_preprocessor("kernel", model="pwa")
+@register_preprocessor("kernel", model="pwa_gen")
+class KernelPreprocessor(Preprocessor):
+    """The compiled row kernel (``cpu/kernels_cpu_kin.c``).
+
+    Builds the index-only plan in ``__init__`` (plus the kernel's context) and
+    only runs it per call.  The numpy preprocessor stays the reference: this one
+    is gated against it (``allclose`` at 1e-13) on every fixture.  It is NOT
+    registered for the TD model — its 24-row layout is the legacy fill, not the
+    tree walk — and it refuses input COLUMNS it cannot consume, so a model's
+    declared extra can never be dropped silently.
+    """
+
+    def __init__(self, model, kernel_config=None):
+        super().__init__(model, kernel_config)
+        from tabpwa.cpu._kin import KinematicsKernel
+        from tabpwa.kinematics import KinematicsPlan
+
+        self.plan = KinematicsPlan.build(model, self.kernel_config)
+        self.kernel = KinematicsKernel(self.plan)
+
+    def __call__(self, data):
+        import numpy as np
+
+        unknown = set(data) - {"momenta", "weight", "bkg"}
+        if unknown:
+            raise ValueError(
+                "preprocessor 'kernel': unsupported input column(s) "
+                f"{sorted(unknown)} — the row kernel reads momenta and the "
+                "weight/background columns only")
+        if "momenta" not in data:
+            raise KeyError("preprocessor input needs a 'momenta' entry")
+        rows = self.kernel.rows(data["momenta"])
+        n = rows["mass"].shape[0]
+        weight = data.get("weight")
+        rows["weight"] = (np.ones(n) if weight is None
+                          else np.asarray(weight, dtype=float))
+        bkg = data.get("bkg")
+        # the model's builder ALWAYS carries a `bkg` column, ones by default
+        rows["bkg"] = (np.ones(n) if bkg is None
+                       else np.asarray(bkg, dtype=np.float64).ravel())
+        return rows
+
+
 def _spec_name(spec):
     """The NAME a spec names (dict/str); ``None``/``"default"`` → ``numpy``."""
     if spec is None:

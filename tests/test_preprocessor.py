@@ -186,6 +186,90 @@ def test_an_unknown_config_value_fails_at_construction():
     assert "preprocessor" in str(exc.value)
 
 
+# ── the compiled row kernel ──────────────────────────────────────────
+
+KERNEL_CONFIGS = [
+    "tests/config_pwa.yml",              # pwa, a duck topology among three
+    "tests/config_pwa_gen.yml",          # flat, one topology
+    "tests/config_pwa_gen_cp.yml",       # identical particles AND CP: 4 blocks
+    "tests/config_pwa_gen_ident.yml",    # identical particles: 2 blocks
+    "tests/config_pwa_gen_mb.yml",       # FIVE finals, three levels, n_res=2
+    "tests/config_skip_one.yml",         # FIVE finals on the pwa path
+    "tests/config_pwa_gen_spin_half.yml",  # a J=1/2 final (one active topology)
+]
+
+
+def _np_backend(cfg):
+    return "numpy_pwa" if cfg.startswith(("tests/config_pwa.yml",
+                                          "tests/config_skip")) else None
+
+
+@pytest.mark.parametrize("cfg", KERNEL_CONFIGS)
+def test_the_kernel_preprocessor_matches_the_numpy_one(cfg):
+    """The compiled row kernel vs the reference: mass/q/angle at the fit floor,
+    weight/background bit-identical.  Covers a duck topology (config_pwa has
+    three, two without partial waves) and the identical/CP blocks."""
+    f = Fitter(cfg, backend=_np_backend(cfg), autoload=False,
+               preprocessor="kernel")
+    f.apply_constrains()
+    assert f.preprocessor.name == "kernel"
+    mom, w, b = _sample(f)
+    got = f.preprocessor(_inputs(mom, w, b))
+    ref = f.model.build_event_data(mom, f.kernel_config, weight=w, bkg=b)
+    for key in ("mass", "q", "angle"):
+        np.testing.assert_allclose(got[key], np.asarray(ref[key]),
+                                   rtol=1e-12, atol=1e-12, err_msg=key)
+    assert np.array_equal(got["weight"], np.asarray(ref["weight"]))
+    assert np.array_equal(got["bkg"], np.asarray(ref["bkg"]))
+    # ... and WITHOUT a background column the reference still carries `bkg`
+    # (ones), which the kernel must reproduce rather than omit
+    bare_k = f.preprocessor({"momenta": mom})
+    bare_ref = f.model.build_event_data(mom, f.kernel_config)
+    assert sorted(bare_k) == sorted(bare_ref), (sorted(bare_k), sorted(bare_ref))
+    assert np.array_equal(bare_k["bkg"], np.asarray(bare_ref["bkg"]))
+
+
+def test_the_alignment_refusal_follows_the_numpy_condition():
+    """`pwa_event_data_tree` adds alignment columns only when spinful finals are
+    SHARED by more than one ACTIVE topology — a single active one needs none,
+    and a spinful final alone is therefore not a reason to refuse."""
+    from tabpwa.kinematics import needs_alignment_columns as need
+
+    assert need(1, 1) is False          # one active topology: no columns
+    assert need(2, 1) is True           # shared: the numpy fill adds 3 per final
+    assert need(2, 0) is False          # no spinful final at all
+
+
+def test_the_kernel_preprocessor_is_registered_for_pwa_models_only():
+    for model in ("pwa", "pwa_gen"):
+        assert "kernel" in preprocessors_for_model(model), model
+    assert "kernel" not in preprocessors_for_model("flavour_tag_mix")
+    with pytest.raises(ValueError) as exc:
+        Fitter("tests/config_angle.yml", autoload=False, preprocessor="kernel")
+    assert "kernel" in str(exc.value)
+
+
+def test_the_kernel_preprocessor_refuses_an_unsupported_column():
+    f = Fitter("tests/config_pwa_gen.yml", autoload=False,
+               preprocessor="kernel")
+    mom, w, _b = _sample(f)
+    with pytest.raises(ValueError) as exc:
+        f.preprocessor({"momenta": mom, "time": np.zeros(len(mom))})
+    assert "time" in str(exc.value)
+
+
+def test_the_kernel_preprocessor_drives_a_toy():
+    """The toy routes through the preprocessor, so a kernel build must produce a
+    usable sample (shapes and a finite P), not just rows."""
+    f = Fitter("tests/config_pwa_gen.yml", autoload=False,
+               preprocessor="kernel")
+    f.apply_constrains()
+    x0 = f.initial_values(seed=1)
+    data, st = f.generate_toy(x0, 10, seed=3, stats=True)
+    assert data["mass"].shape[0] == 10 == st.n_events
+    assert data["mass"].shape[1] == f.preprocessor.plan.n_mass
+
+
 # ── the toy uses the same builder as the fit ─────────────────────────
 
 def test_toy_generation_goes_through_the_selected_preprocessor():

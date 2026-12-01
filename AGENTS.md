@@ -809,6 +809,28 @@ p4_directly` (an amplitude-MODEL alias) is gone, and `config_angle.yml`'s
 `[default, strip]` is `numpy` — `strip` never existed, and a list is now a
 pipeline rather than "first entry wins".  Fixture `tests/test_preprocessor.py`.
 
+**The compiled row kernel is the `kernel` registration** (`pwa` and `pwa_gen`
+only; `cpu/kernels_cpu_kin.c` + `cpu/_kin.py`): `KinematicsPlan.build(model)`
+turns the model into INDICES (leaf order, node children, subtree members, block
+permutations, angle columns) and the C kernel evaluates `mass`/`q`/`angle` for a
+batch — the mass/q from the tree, the angles by the same triad/boost walk as
+`decay_angles_vectorized` — with OpenMP over events.  The numpy preprocessor
+stays the REFERENCE: gated at `rtol=atol=1e-12` on the fixture shapes, plus a
+FIVE-final config (three levels, `n_res=2`), the pwa five-final path and a
+`J=1/2` final.  It refuses only what the numpy fill would SHAPE differently: the
+ALIGNMENT case — spinful finals shared by MORE THAN ONE ACTIVE topology
+(`kinematics.needs_alignment_columns`, the same predicate as
+`pwa_event_data_tree`'s `need_align`) — and it is not registered for the TD
+model (its 24-row layout is the legacy fill).  Measured on the five-final
+config at 5·10⁵ events, same process, min-of-5: numpy 0.55 Mev/s (it is
+single-threaded); kernel **6.5× per core** (3.55 Mev/s at `OMP_NUM_THREADS=1`)
+and **80× at 16 threads** (44 Mev/s) — the ratio is threading plus the compiled
+arithmetic, so quote it WITH the thread count (a loaded box reads lower).
+The CM boost is its OWN port
+(`pwa_build._boost_vec`, `beta = −P/E`); the angles' boost
+(`momenta_to_angles._boost4_vec`) has the OPPOSITE sign — porting the wrong one
+gave a 5.7 rad angle error, which is how the gate caught it.
+
 ## Class policy
 
 **A feature belongs in the subclass that needs it.  Do not modify a working

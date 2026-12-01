@@ -341,7 +341,7 @@ def _chain_total_rotations(chain, mom_name_arrays):
         if name in mom:
             continue
         tot = None
-        for nm in subtree[name]:
+        for nm in sorted(subtree[name]):
             if nm == name or nm not in leaves_set:
                 continue
             m = mom[nm]
@@ -424,7 +424,7 @@ def _chain_su2_frames(chain, mom_name_arrays):
         if name in mom:
             continue
         tot = None
-        for nm in subtree[name]:
+        for nm in sorted(subtree[name]):
             if nm == name or nm not in leaves_set:
                 continue
             m = mom[nm]
@@ -766,7 +766,10 @@ def decay_angles_vectorized(chain, momenta):
     decays = chain.decays
     vmap = {d.core.name: i for i, d in enumerate(decays)}
 
-    # inner node momenta = sum of descendant leaves (vectorized)
+    # inner node momenta = sum of descendant leaves (vectorized).  SORTED:
+    # `_subtree_sets` returns a SET, so an unsorted sum follows PYTHONHASHSEED
+    # and an inner 4-momentum would differ in the last bits between processes
+    # (a bit-level, non-reproducible fit); the compiled row kernel sorts too.
     subtree = _subtree_sets(decays)
     core_names = {d.core.name for d in decays}
     leaves_set = {o.name for d in decays for o in d.outs} - core_names
@@ -774,7 +777,7 @@ def decay_angles_vectorized(chain, momenta):
         if name in mom:
             continue
         tot = None
-        for nm in subtree[name]:
+        for nm in sorted(subtree[name]):
             if nm == name or nm not in leaves_set:
                 continue
             m = mom[nm]

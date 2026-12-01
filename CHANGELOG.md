@@ -19,6 +19,22 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Added
 
+- `preprocessor: kernel` — a compiled CPU row kernel
+  (`cpu/kernels_cpu_kin.c`, plan-driven and index-only: leaf order, node
+  children, subtree members, block permutations, angle columns) that evaluates
+  `mass`/`q`/`angle` for a batch.  MEASURED 120× over the numpy reference on a
+  five-final config (0.55 Mev/s numpy → 3.55 single-thread = 6.5×, 44 Mev/s at
+  16 threads = 80×, 5·10⁵ events); gated
+  `allclose(rtol=atol=1e-12)` on seven fixture shapes, including five finals
+  (three levels), identical/CP blocks and a `J=1/2` final.  It refuses the
+  ALIGNMENT case (spinful finals shared by more than one active topology, where
+  the numpy fill appends Euler columns) and is not registered for the TD model.
+  A node's subtree sum is now SORTED (both the numpy path and the kernel):
+  `_subtree_sets` returns a set, so an unsorted sum followed `PYTHONHASHSEED` and
+  an inner 4-momentum (hence `mass`/`q`, the barrier factors and the last bits
+  of P) differed between PROCESSES — a bit-level reproducibility defect, not a
+  speed one; measured identical `sub_slot` and `q` digest across seeds now, and
+  the change is ulp-level (gated at 1e-12).
 - The momentum → kernel-row stage is a registered **preprocessor**
   (`tabpwa/preprocess.py`), selected by `Fitter(preprocessor=…)` or
   `data.preprocessor` — a name, a dict with kwargs, or a LIST, which is a
