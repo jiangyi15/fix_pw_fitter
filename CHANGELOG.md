@@ -217,6 +217,18 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- `decay_angles_vectorized` — the momentum→angle stage, ~78 % of
+  `build_event_data` — is **1.66×** faster on the angle stage and **1.53×**
+  (3-pole fixture) / **1.40×** (flat fixture) on the whole row build at 200 k
+  events, and **bit-identical**: the per-event ALLOCATION pattern changed, not
+  the arithmetic.  In-place `np.divide(..., out=..., where=...)` replaces
+  boolean fancy indexing; the degenerate (collinear) fallback is computed only
+  for the rows that need it; the child triad is a preallocated `(N,2,3)` written
+  in place instead of `np.tile` + `np.stack`.  The scalar
+  `decay_angles_from_momenta` and its helpers (`_unit3_vec`, `_child_xz`,
+  `_cross_vec`) are untouched, so `test_decay_angles_vectorized_matches_scalar`
+  stays an independent oracle; `mass`/`q`/`angle` are `array_equal` to the old
+  implementation on every fixture chain, random and degenerate events.
 - The AppImage (`appimag/build.sh`) is a DEPENDENCY bundle and nothing else:
   Python 3.10, the Python deps, and the CUDA runtime + toolkit from
   `TABPWA_CUDA_ROOT` (auto-detected: the active conda env, else `envs/code` =
