@@ -151,7 +151,7 @@ def test_a_readonly_package_dir_still_builds(tmp_path):
         "spec.loader.exec_module(m)\n"
         "src, lib = m.VARIANTS[0]\n"
         "print('BUILD=' + m.BUILD_DIR)\n"
-        "print('LIB=' + str(m.ensure(src, lib)))\n"
+        "print('LIB=' + str(m.ensure(src)))\n"
         "print('LIST=' + ','.join(sorted(os.listdir(m.BUILD_DIR))))\n")
     try:
         r = subprocess.run([sys.executable, "-c", code], capture_output=True,

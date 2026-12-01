@@ -54,12 +54,11 @@ void cpu_compute_v3(CPUContext*,CPUData*,
 def _load_lib():
     """Load the CPU v3 shared library, auto-building if source changed."""
     from tabpwa.cpu.build import ensure
-    lib_path = ensure("kernels_cpu_v3.c", "libcpu_kernels_v3.so")
+    lib_path = ensure("kernels_cpu_v3.c")
     if not lib_path:
         raise RuntimeError(
             "CPU library could not be built (kernels_cpu_v3.c). "
-            "Build with: gcc -shared -fPIC -O3 -march=native "
-            "-ffast-math -fopenmp -lm -o <path> kernels_cpu_v3.c"
+            "Build with: python -m tabpwa.cpu.build --force"
         )
     return _ffi.dlopen(lib_path)
 

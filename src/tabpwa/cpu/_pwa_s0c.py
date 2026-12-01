@@ -75,7 +75,7 @@ double cpu_pwa_s0c_compute(void* h,
 def _load_lib():
     """Load the CPU PWA s0c shared library, auto-building if stale."""
     from tabpwa.cpu.build import ensure
-    lib_path = ensure("kernels_cpu_pwa_s0c.c", "libcpu_kernels_cpu_pwa_s0c.so")
+    lib_path = ensure("kernels_cpu_pwa_s0c.c")
     if not lib_path:
         raise RuntimeError(
             "CPU library could not be built (kernels_cpu_pwa_s0c.c). "

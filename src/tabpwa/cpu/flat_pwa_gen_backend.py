@@ -93,8 +93,7 @@ int cpu_flat_pwa_gen_debug(void*,void*,const double*,const double*,
         _ffi = ffi
     if _lib is None:
         from tabpwa.cpu.build import ensure
-        lib_path = ensure("kernels_cpu_flat_pwa_gen.c",
-                          "libcpu_kernels_cpu_flat_pwa_gen.so")
+        lib_path = ensure("kernels_cpu_flat_pwa_gen.c")
         if not lib_path:
             raise RuntimeError(
                 "cpu_flat_pwa_gen: the CPU library could not be built "

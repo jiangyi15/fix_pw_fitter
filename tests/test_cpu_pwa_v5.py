@@ -116,7 +116,7 @@ def test_one_kernel_one_library_for_both_names():
     assert hasattr(g._lib, "cpu_pwa_v5_compute")
     assert not hasattr(g._lib, "cpu_pwa_gen_compute")
 
-    p = ensure("kernels_cpu_pwa_v5.c", "libcpu_kernels_cpu_pwa_v5.so")
+    p = ensure("kernels_cpu_pwa_v5.c")
     assert p and p.endswith("libcpu_kernels_cpu_pwa_v5.so")
     cpu_dir = os.path.dirname(p)
     # the superseded v4 kernel is archived: no live source, no built lib

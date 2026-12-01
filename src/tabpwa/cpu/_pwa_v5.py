@@ -120,7 +120,7 @@ def _load_lib(lib_path=None):
     if lib_path is not None:
         return _ffi.dlopen(lib_path)
     from tabpwa.cpu.build import ensure
-    p = ensure("kernels_cpu_pwa_v5.c", "libcpu_kernels_cpu_pwa_v5.so")
+    p = ensure("kernels_cpu_pwa_v5.c")
     if not p:
         raise RuntimeError(
             "CPU library could not be built (kernels_cpu_pwa_v5.c). "

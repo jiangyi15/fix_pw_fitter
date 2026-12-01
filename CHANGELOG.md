@@ -217,6 +217,17 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- `python -m tabpwa.cpu.build` is INCREMENTAL by default (build what is stale),
+  with `--force` to rebuild every kernel and `--list` to report
+  `absent`/`stale`/`current` per source; it exits non-zero when a build fails.
+  It previously force-rebuilt everything on every call and exited 0 regardless,
+  and `--force` on a tagged tree (`TABPWA_LIB_TAG`) silently did nothing because
+  it deleted the UNTAGGED hash file.
+- The CPU v3 kernel's library is now `libcpu_kernels_cpu_v3.so`, derived from
+  the source like every other kernel (`lib_name_for`), instead of
+  `libcpu_kernels_v3.so`.  A library name is no longer a loader's choice:
+  `ensure()` takes the SOURCE only.
+
 - The released CUDA wheel's SASS set now covers the datacenter parts: `sm_80`
   (A100), `sm_90` (H100) and `sm_100` (B100/B200) join `sm_75/86/89/120/121`
   (and `sm_70` on the cu12 wheel).  Without them those GPUs were served by PTX
@@ -331,6 +342,23 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- The CPU build could certify a STALE library as current.  The hash file is
+  keyed by the source, and `python -m tabpwa.cpu.build` built
+  `libcpu_kernels_cpu_v3.so` while the `cpu_v3`/`cpu64_v3` loader loaded
+  `libcpu_kernels_v3.so` — so the build wrote the hash that then vouched for the
+  OTHER, untouched binary (measured: after a forced build the loader returned a
+  library older than the source).  One name per source now (see Changed), the
+  build key also covers the compile FLAGS, and the library is written to a
+  private temporary name and `os.replace`d, so a failed or killed build can no
+  longer truncate the loaded binary while its hash still matches.
+- The `-lmvec` probe in `src/tabpwa/cpu/build.py` could never succeed (it passed
+  the source and `-o` twice, so every probe was a duplicate-symbol link error)
+  and the `-fno-tree-vectorize` fallback was what always ran.  The flags are now
+  EXPLICIT and part of the build key; the produced libraries are byte-identical
+  to the ones the broken probe built (measured, three sources), so no CPU number
+  moves.  Removing the flag is measured bit-identical on the flat family and
+  4-14 % faster there, but it stays a deliberate per-kernel decision rather than
+  a probe side effect.
 - Second review of the prebuilt-wheel work: `--out` may no longer be an
   ANCESTOR of the checkout (one `--out ..` would have `rmtree`'d it), the
   vendored `libcudart` is now covered by the RPATH check (its own `$ORIGIN` is

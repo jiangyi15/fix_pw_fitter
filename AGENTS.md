@@ -692,6 +692,38 @@ default gcc 15), then the conda-forge `x86_64-conda-linux-gnu-g++`.
 
 One `ensure()` costs **two** nvcc invocations: a shared compiler-compat probe (cached per process, invalidated by `set_arch`) and the kernel itself.
 
+### CPU Build (`tabpwa/cpu/build.py`)
+
+`python -m tabpwa.cpu.build` builds what is STALE, `--force` rebuilds every kernel, `--list` prints `absent`/`stale`/`current` per source, and an unknown
+flag is an error (a typo must not look like a successful no-op); the exit code
+is the build's.  The rule behind it is ONE library per source:
+`lib_name_for("kernels_cpu_v3.c")` → `libcpu_kernels_cpu_v3.so`, and
+`ensure(source)` takes the SOURCE only, so a loader cannot name its own file.
+It did: the `cpu_v3`/`cpu64_v3` loader asked for `libcpu_kernels_v3.so` while
+this module built `libcpu_kernels_cpu_v3.so`, and because the hash file is keyed
+by the source the two shared it — `python -m tabpwa.cpu.build` then wrote the
+hash that certified the OTHER, untouched binary as current (measured: after a
+forced build the loader returned a library older than the source).  The build
+key is source + tag + compiler version + `COMPILE_FLAGS` + the resolved
+`-march=native` target, so the recipe is part of it, and the compile writes a
+private temporary name and `os.replace`s it (chmod `0777 & ~umask`, because
+`mkstemp` creates 0600 and the directory may be a shared cache) — a failed or
+killed build cannot truncate the loaded binary while its hash still matches.
+`-fno-tree-vectorize` is EXPLICIT: the probe that used to choose it could never
+succeed (it passed the source and `-o` twice, so every probe was a
+duplicate-symbol link error) and was in fact the fallback.  Fixing that changed
+no code — the rebuilt libraries are byte-identical (measured, three sources) —
+and removing the flag is measured bit-identical on the flat family (`Q`/`P`/
+`dck`/`dcoeff`/`dnorm` exactly equal, rsize 1 and 17, two fixtures) and 4-14 %
+faster there, but the other kernels' floors are pinned to the scalar build, so
+it stays a deliberate per-kernel decision.  The variation tag
+(`TABPWA_LIB_TAG` / `set_tag`) is unchanged and is part of both the name and the
+key.  There are no prebuilt CPU binaries and none can be: the build is
+`-march=native`, so `build_dir(..., shipped=False)` is the correct call and a
+wheel ships the `.c` sources.  Gates: `tests/test_cpu_build.py` (one name per
+source and every loader asking by source; a failed build preserving the previous
+artifact; incremental vs `--force`, tagged; `status`; the CLI's typo refusal).
+
 ## Class policy
 
 **A feature belongs in the subclass that needs it.  Do not modify a working

@@ -81,8 +81,7 @@ double cpu_flat_pwa_gen_cached_compute(void*,void*,
         _ffi = ffi
     if _lib is None:
         from tabpwa.cpu.build import ensure
-        lib_path = ensure("kernels_cpu_flat_pwa_gen_cached.c",
-                          "libcpu_kernels_cpu_flat_pwa_gen_cached.so")
+        lib_path = ensure("kernels_cpu_flat_pwa_gen_cached.c")
         if not lib_path:
             raise RuntimeError(
                 "cpu_flat_pwa_gen_cached: the CPU library could not be built "
