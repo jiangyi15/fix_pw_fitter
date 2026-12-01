@@ -54,5 +54,6 @@ include = ["tabpwa*"]
 # SOURCES only, never a built .so or a .hash: the binary is keyed by target
 # arch + nvcc identity (so another machine cannot reuse it), the wheel tag is
 # py3-none-any, and the .hash is per-install bookkeeping.  Prebuilt binaries
-# are the AppImage's job (appimag/build.sh fat-builds sm_70/75/86/89).
+# ship in the PLATFORM wheel (release/build_cuda_wheel.py) — never here, and
+# never in the AppImage, which is a dependency bundle with no tabpwa in it.
 tabpwa = ["cuda/*.cu", "cpu/*.c"]

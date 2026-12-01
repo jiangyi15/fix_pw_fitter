@@ -217,6 +217,31 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- The AppImage (`appimag/build.sh`) is a DEPENDENCY bundle and nothing else:
+  Python 3.10, the Python deps, and the CUDA runtime + toolkit from
+  `TABPWA_CUDA_ROOT` (auto-detected: the active conda env, else `envs/code` =
+  CUDA 13.4 here, else `envs/cu12` = 12.9; `nvcc` and `libcudart.so.<major>`
+  must agree, and the major names the image).
+  It no longer pre-compiles kernels into `usr/lib/tabpwa/cuda` — that step could
+  not be used (the loader only looks in its own build directory, the copied
+  libraries had no `.hash` companion, and a shipped kernel is keyed by the
+  target arch, the nvcc identity and the SOURCE digest, so it is stale for the
+  user's checkout) — and `TABPWA_CUDA_DIR`, which both scripts set or exported
+  and which nothing has ever read, is gone.  `AppRun` exports
+  `PATH`/`LD_LIBRARY_PATH`/`CUDA_HOME`/`CUDA_PATH` and `PYTHONNOUSERSITE=1`
+  only; the documented use is `PYTHONPATH=<checkout>/src <image> …`, with
+  kernels built on FIRST USE by the bundled nvcc into the checkout (writable)
+  or `$XDG_CACHE_HOME/tabpwa/…` — measured ~3-4 s per kernel in one process,
+  ~2-3 min for the whole set (the first call also pays a one-off compiler
+  probe), with the HOST's `gcc`/`g++`: the image ships no C/C++ compiler and
+  cannot, since nvcc's host stage and `detect_gcc()` both need one.  `build.sh`
+  refuses early when the base AppImage
+  or the toolkit is missing instead of producing an image with an empty CUDA
+  directory, and `appimag/test.sh` asserts the contract end to end (`import
+  tabpwa` fails without `PYTHONPATH`, no `TABPWA_CUDA_DIR`, a kernel builds into
+  a temporary `TABPWA_BUILD_DIR` and links the IMAGE's `libcudart`, and an NLL
+  agrees with the reference to 8e-7 on the CUDA backend); only its Python
+  bodies were run here, against a system Python.
 - `python -m tabpwa.cpu.build` is INCREMENTAL by default (build what is stale),
   with `--force` to rebuild every kernel and `--list` to report
   `absent`/`stale`/`current` per source; it exits non-zero when a build fails.

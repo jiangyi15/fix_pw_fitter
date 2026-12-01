@@ -192,7 +192,8 @@ def test_the_package_ships_kernel_sources_not_binaries():
     The binary is keyed by the SOURCE plus the target arch and nvcc identity, so
     another machine cannot validate it, and a ``.hash`` whose ``.so`` is absent
     is never consulted.  Sources must ship (the key hashes them); prebuilt
-    binaries are the AppImage's job.
+    binaries belong to the PLATFORM wheel (``release/build_cuda_wheel.py``),
+    not here and not in the AppImage — which is a dependency bundle only.
     """
     text = (ROOT / "pyproject.toml").read_text()
     block = re.search(r"^\[tool\.setuptools\.package-data\]$(.*?)(?=^\[|\Z)",

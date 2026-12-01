@@ -18,6 +18,10 @@ atc/*.json
 kernel_meta/
 *.hash
 *.AppImage
+# appimag/build.sh stages the image under this name, next to the output
+.tabpwa-staging-*
+# the extracted, un-packaged build tree (working state, never repo content)
+appimag/AppDir/
 
 # deepwork state
 .slim/deepwork/

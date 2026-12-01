@@ -731,6 +731,56 @@ wheel ships the `.c` sources.  Gates: `tests/test_cpu_build.py` (one name per
 source and every loader asking by source; a failed build preserving the previous
 artifact; incremental vs `--force`, tagged; `status`; the CLI's typo refusal).
 
+### AppImage (`appimag/build.sh`)
+
+A DEPENDENCY bundle and nothing else: Python 3.10, the Python deps, and the CUDA
+runtime + toolkit (nvcc) from `TABPWA_CUDA_ROOT` (default: the active conda env,
+else this box's `envs/code` = CUDA 13.4, else `envs/cu12` = 12.9).  The major is
+taken FROM the toolkit, its `libcudart.so.<major>` must agree with `nvcc`, and
+it names the image (`…-cuda13.AppImage` / `…-cuda12.AppImage`).  It carries NO
+tabpwa and NO kernels — use a checkout with `PYTHONPATH=<checkout>/src <image>
+…`, and the kernels build on FIRST USE with the bundled nvcc into the checkout
+when it is writable, else
+`$XDG_CACHE_HOME/tabpwa/<install>/{cuda,cpu}` (measured: ~3-4 s per kernel in one
+process, i.e. ~2-3 min for the set; the FIRST call also pays a one-off compiler
+probe — 28 s measured for one kernel in a fresh directory).  The image ships no
+C/C++ compiler, and it cannot usefully: nvcc's host stage and tabpwa's
+`detect_gcc()` need the HOST's `gcc`/`g++`, so a source build needs one on PATH.
+Prebuilt kernels cannot be shipped: the build key covers the target arch, the
+nvcc identity and the SOURCE digest, so a kernel built inside the image is stale
+for whatever checkout the user brings —
+and shipping the sources it was built from would mean shipping tabpwa.  `AppRun`
+exports `PATH`/`LD_LIBRARY_PATH`/`CUDA_HOME`/`CUDA_PATH` and
+`PYTHONNOUSERSITE=1` (the image's pinned deps win over a user's `~/.local`;
+`PYTHONPATH` is the supported route for the package) and nothing else.  The old
+pre-compile step wrote `usr/lib/tabpwa/cuda/*.so` that no code could see — the
+loader only looks in its own build directory, the copied files had no `.hash`
+companion, and the `TABPWA_CUDA_DIR` that both scripts set or exported has never
+been read (it never existed in `src/`) — so both are gone.  `build.sh` now
+refuses early (missing base AppImage / no `nvcc` under `TABPWA_CUDA_ROOT`)
+instead of producing an image with an empty CUDA directory, and `test.sh` proves
+the contract: `import tabpwa` fails without `PYTHONPATH`, no `TABPWA_CUDA_DIR`,
+a kernel builds into a temporary `TABPWA_BUILD_DIR` and links the IMAGE's
+`libcudart`, and an NLL matches the reference backend.  A FINISHED artifact is
+required on both sides: `build.sh` writes `.tabpwa-complete` as its last AppDir
+action and packages NEXT TO the output under a dot-name the `…cuda*.AppImage`
+glob cannot match (so the final `mv` is a rename, not a copy that could leave a
+partial image), renaming only a non-empty file (a truncated squashfs from a full tmpfs must not
+become the newest `*.AppImage`, and the staging name must not either), and
+`test.sh`
+accepts an AppDir only with that marker and an image only when it is a non-empty
+executable — then prints which target the numbers came from.  Gates:
+`tests/test_appimag_scripts.py` — `bash -n`, the residue the series removed, the
+packaging block run against stub `appimagetool`s (a failing tool must leave
+nothing the image glob would pick, the staging name must not match it, a
+directory `OUTPUT` is refused), and `test.sh`'s selection of only a finished
+artifact.  `test.sh`'s Python
+bodies were run against a system Python here (steps 4-6: import, one kernel into
+a temporary `TABPWA_BUILD_DIR`, the NLL pair agreeing to 8e-7) and `build.sh`'s
+input guards were run and the toolkit discovery/copy path resolves on both conda
+envs here; the image itself cannot be built in this tree — the base AppImage is
+absent — so the bundled interpreter is the one untested part.
+
 ## Class policy
 
 **A feature belongs in the subclass that needs it.  Do not modify a working
