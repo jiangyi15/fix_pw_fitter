@@ -366,14 +366,16 @@ def toy_pwa_generate(fitter, n_data, seed=None, batch_size=20000,
     if verbose:
         print(f"toy seed = {s}")
 
-    model, kc = fitter.model, fitter.kernel_config
+    model = fitter.model
     chain = fitter.model.phsp_chain()
 
     def events(n, seed):
-        """Momenta -> this model's event buffer (its own hook, so every model
-        shape filled the same way the fit will read it)."""
+        """Momenta -> the event rows the FIT reads: the fitter's preprocessor,
+        so a registered one cannot leave the toy on another layout."""
         mom = generate_pwa_phsp(model, chain, n, seed=seed, top_p=top_p)
-        return model.build_event_data(mom, kc)
+        # through the SAME builder the fit will read (a registered preprocessor
+        # may differ from the model's default one)
+        return fitter.preprocessor({"momenta": mom})
 
     if not maxp_scale >= 1.0:
         # a ceiling below the maximum can never become an upper bound by
@@ -620,9 +622,8 @@ def generate_toy_bg(fitter, x0, n_data, *, purity=None, bg=None, seed=None,
                                seed=int(rng.randint(2**31 - 1)), top_p=top_p)
         # the SAME per-event inputs as the signal: the model only declares which
         # columns it takes, the toy defines their law
-        ev = fitter.model.build_event_data(
-            mom, fitter.kernel_config,
-            **fitter.model.mixing_inputs(m, rng))
+        ev = fitter.preprocessor(
+            {"momenta": mom, **fitter.model.mixing_inputs(m, rng)})
         v = bkg_values(ev, bg)
         if bg is not None:
             vmax = float(v.max()) if v.size else 0.0

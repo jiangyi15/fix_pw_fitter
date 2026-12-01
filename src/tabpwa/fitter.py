@@ -114,7 +114,7 @@ class Fitter:
                           "mass_width_bounds": {}}
 
     def __init__(self, config_file="config_angle.yml", backend=None, cm=None,
-                 autoload=True):
+                 autoload=True, preprocessor=None):
         """Load config, create kernel and parameter constraint.
 
         Args:
@@ -165,6 +165,15 @@ class Fitter:
         self.kernel_config = self.model.build_kernel_config()
         self.backend = create_backend(spec, self.kernel_config,
                                       model=self.model.name)
+
+        # Event-row builder (momenta -> kernel arrays).  The model owns the
+        # LAYOUT; this is the seam that lets a compiled implementation replace
+        # the numpy one.  Precedence: the kwarg > `data.preprocessor`.
+        from tabpwa.preprocess import create_preprocessor
+        self.preprocessor = create_preprocessor(
+            preprocessor, model=self.model,
+            kernel_config=self.kernel_config,
+            config_spec=(self.config.dic.get("data") or {}).get("preprocessor"))
 
         # ck_map (list of param name tuples, one per partial wave).
         # For single-block configs get_ck_map() already returns the same
@@ -591,11 +600,13 @@ class Fitter:
         perm = [list(order).index(f) for f in self.model.finals]
         momenta = momenta[:, perm]
 
-        # The amplitude model builds the arrays for its own data case:
+        # The preprocessor builds the arrays for this model's layout:
         # PWA -> generic tree fill with identical/CP block expansion;
-        # flavour_tag_mix -> the legacy 24-row layout with frac/time.
-        return self.model.build_event_data(momenta, self.kernel_config,
-                                           weight=weight, bkg=bg)
+        # flavour_tag_mix -> the legacy 24-row layout with frac/time.  The
+        # `numpy` one delegates to the model, so this is the seam a compiled
+        # implementation replaces (see tabpwa.preprocess).
+        return self.preprocessor({"momenta": momenta, "weight": weight,
+                                  "bkg": bg})
 
     _load_momenta_conf = load_momenta_conf   # backward-compatible alias
 
@@ -855,9 +866,9 @@ class Fitter:
             # extra columns): a TD norm evaluated at the builder's defaults
             # (frac 0.5, time 0) is a 4.7 %-wrong integral
             rng = np.random.RandomState(0 if seed is None else int(seed) + 1)
-            sample = self.model.build_event_data(
-                mom, self.kernel_config,
-                **self.model.mixing_inputs(int(n_events), rng))
+            sample = self.preprocessor(
+                {"momenta": mom,
+                 **self.model.mixing_inputs(int(n_events), rng)})
         # The norm sample's ``bkg`` column is the background SHAPE: `N_b` is its
         # phase-space mean, so it must be the same function the data carry —
         # UNIFORM by default.  (A signal-MC builder may fill 0 there, which would

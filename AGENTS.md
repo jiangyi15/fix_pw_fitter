@@ -781,6 +781,34 @@ input guards were run and the toolkit discovery/copy path resolves on both conda
 envs here; the image itself cannot be built in this tree — the base AppImage is
 absent — so the bundled interpreter is the one untested part.
 
+### The preprocessor seam (`tabpwa/preprocess.py`)
+
+The momentum → kernel-row stage is a REGISTERED component, selected like a
+backend: `Fitter(preprocessor=…)` > `data.preprocessor` > `"numpy"`, where a
+spec is a name, `{"name": …, **kwargs}`, or a LIST — a **pipeline**.  `numpy`
+(tag `reference`) delegates to `model.build_event_data`, so the model still owns
+the LAYOUT (the TD 24-row fill, the pwa/pwa_gen tree fill) and the seam cannot
+drift from the implementation it wraps.  A list is a PIPELINE and nothing more:
+**one dict in, one dict out** — every stage is `data -> data`, so the pipeline is
+a reduce and **no stage declares a role**.  The input dict carries `momenta`
+`(n, n_finals, 4)` plus the per-event COLUMNS (`weight`, `bkg`, and any declared
+extra such as `time`); the output is exactly what a kernel's `load_data` takes.
+A stage that cannot accept what it is given fails on the CALL, not at
+construction; an unknown NAME still fails at construction with the registered
+list.
+`Preprocessor(model)` is enough — the kernel config is a pure
+function of the model and resolved once, lazily; build-time work belongs in
+`__init__` and `__call__` is the per-sample path only.  Call sites:
+`load_momenta_conf`, `generate_phsp`, `toy_pwa` (accept–reject and the background
+loop) and `toy_generator` (the TD engine) — all of them used to call
+`model.build_event_data`/`momenta_to_data` directly, so a registered
+preprocessor would have changed only the fit; a precomputed `{prefix}_arr` sample
+BYPASSES it (those arrays are already rows).  Two fixture values that named a
+phantom stage are corrected: `config_amp.yml`'s duplicated `preprocessor:
+p4_directly` (an amplitude-MODEL alias) is gone, and `config_angle.yml`'s
+`[default, strip]` is `numpy` — `strip` never existed, and a list is now a
+pipeline rather than "first entry wins".  Fixture `tests/test_preprocessor.py`.
+
 ## Class policy
 
 **A feature belongs in the subclass that needs it.  Do not modify a working

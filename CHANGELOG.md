@@ -19,6 +19,21 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Added
 
+- The momentum → kernel-row stage is a registered **preprocessor**
+  (`tabpwa/preprocess.py`), selected by `Fitter(preprocessor=…)` or
+  `data.preprocessor` — a name, a dict with kwargs, or a LIST, which is a
+  pipeline — one dict in, one dict out (`momenta` plus the per-event columns), so
+  every stage is `data -> data` and no stage declares a role: the order is the
+  whole contract.  The default `numpy`
+  delegates to the model's own builder, so every model keeps its layout and the
+  seam is `array_equal` to it; an unknown name fails at construction with the
+  registered list.  A model alone builds a working preprocessor (the kernel
+  config is optional and resolved lazily).  A precomputed `{prefix}_arr` sample
+  bypasses it; both toy engines (the generic accept–reject/background loop and
+  the TD `toy_generator`) use the same builder, so a toy's rows cannot come from
+  a different layout than the fit's.  Fixture `tests/test_preprocessor.py`; the two config values that
+  named a phantom stage are corrected (`p4_directly` is an amplitude-model
+  alias; `strip` never existed).
 - Prebuilt kernels: `ensure()` now prefers a binary shipped beside the
   sources (a `tabpwa-cuda` platform wheel) over compiling, via a manifest
   (`.tabpwa_built.json`: source digest, cudart major, SASS archs + the PTX

@@ -48,7 +48,7 @@ data:
     phsp_noeff_sym_eta1: ["../../ana/test_4pi/noeff/phsp_noeff_sym_eta.npy"]
     phsp_noeff_sym_tag1: ["../../ana/test_4pi/noeff/phsp_noeff_sym_tag.npy"]
     purity: 0.914
-    preprocessor: [default, strip]
+    preprocessor: numpy
     amp_model:
         flavour_tag_mix:
             base_model: time_dep_cp

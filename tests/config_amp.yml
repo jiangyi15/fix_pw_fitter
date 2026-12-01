@@ -42,7 +42,6 @@ data:
     no_p4: True
     no_left_angle: True
     amp_model: p4_directly
-    preprocessor: p4_directly
     # use_tf_function: True
 
 decay:

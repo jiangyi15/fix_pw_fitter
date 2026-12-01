@@ -3,7 +3,7 @@
 Pipeline::
 
     1. generate flat phase space        (tabpwa.phasespace_b4pi)
-    2. convert 4-momenta → data arrays  (tabpwa.momenta_to_data)
+    2. convert 4-momenta → the fit's row arrays (the fitter's preprocessor)
     3. compute the model probability P  (fitter backend, |A|² with
        per-event decay time and tagging fraction)
     4. rejection sampling with P/P_max  (max estimated from a
@@ -37,7 +37,6 @@ Usage::
 import numpy as np
 
 from tabpwa.phasespace_b4pi import generate_b4pi, M_B_MESON, M_PION
-from tabpwa.momenta_to_data import momenta_to_data
 # the ceiling raise + pool thinning, the SAME helper the generic engine and its
 # background use (a second copy could drift in the exact old/new weight)
 from tabpwa.toy_pwa import ToyCache, ToyProgress, raise_ceiling, toy_cache_signature
@@ -227,11 +226,12 @@ def toy_generate(fitter, n_events, fit_result=None, param_dict=None,
             frac_a = _override(frac, n, "frac")
         if time is not None:
             time_a = _override(time, n, "time")
-        data = momenta_to_data(momenta, frac=frac_a, time=time_a)
-        data = dict(data)
-        data["angle"] = data.pop("angles")       # kernel expects "angle"
-        data["mass"] = data["mass"].reshape(n, -1)   # (n, 48)
-        data["q"] = data["q"].reshape(n, -1)         # (n, 72)
+        # the SAME builder the fit reads (a registered preprocessor may differ
+        # from the model's default one); the toy's buffer keeps its legacy
+        # ``bkg_raw`` name, so the rows are byte-identical to before
+        data = dict(fitter.preprocessor({"momenta": momenta, "frac": frac_a,
+                                         "time": time_a}))
+        data["bkg_raw"] = data.pop("bkg", np.zeros(n))
         handle = fitter.backend.load_data(data)
         try:
             _, _, P = fitter.backend.compute(params, handle, norm=None)
@@ -323,12 +323,11 @@ def toy_generate(fitter, n_events, fit_result=None, param_dict=None,
                          last_accept=last_accept, guess=P_max, rng=rng, done=True)
     momenta = np.concatenate(parts["momenta"])
     P = np.concatenate(parts["P"])
-    data = momenta_to_data(momenta, frac=np.concatenate(parts["frac"]),
-                           time=np.concatenate(parts["time"]))
-    data["angle"] = data.pop("angles")
     n = len(momenta)
-    data["mass"] = data["mass"].reshape(n, -1)
-    data["q"] = data["q"].reshape(n, -1)
+    data = dict(fitter.preprocessor({"momenta": momenta,
+                                     "frac": np.concatenate(parts["frac"]),
+                                     "time": np.concatenate(parts["time"])}))
+    data["bkg_raw"] = data.pop("bkg", np.zeros(n))   # the toy buffer's name
 
     P_final = np.real(np.asarray(P)).astype(float)
     print(f"  accepted {len(momenta)} / {n_flat} flat "
