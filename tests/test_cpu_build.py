@@ -132,6 +132,49 @@ def test_the_built_artifacts_get_the_umask_mode_not_0600(sandbox):
     assert os.stat(hash_path).st_mode & 0o777 == 0o666 & ~umask
 
 
+def test_the_compile_uses_a_relative_source_path(sandbox, monkeypatch):
+    """The source is passed by NAME with the package as cwd — the CUDA driver's
+    rule, where a `__FILE__` would pick the checkout path up (the build key
+    covers no path).  A binary-bytes assertion would NOT gate this: measured,
+    no CPU kernel references `__FILE__`, so both spellings embed nothing."""
+    seen = {}
+
+    class Done:
+        returncode = 0
+        stdout = stderr = ""
+
+    def fake_run(cmd, **kw):
+        seen["cmd"], seen["cwd"] = list(cmd), kw.get("cwd")
+        with open(cmd[cmd.index("-o") + 1], "wb") as fh:
+            fh.write(b"#fake")
+        return Done()
+
+    _src, out = sandbox
+    monkeypatch.setattr(C, "detect_gcc", lambda: "cc")
+    monkeypatch.setattr(C.subprocess, "run", fake_run)
+    assert C._build_one("kernels_gate.c", "libcpu_kernels_gate.so") is True
+    assert seen["cmd"][-2] == "kernels_gate.c"          # a NAME, not a path
+    assert seen["cmd"][-1] == "-lm"
+    assert os.path.abspath(seen["cwd"]) == os.path.abspath(C.SCRIPT_DIR)
+    assert os.path.isfile(os.path.join(out, "libcpu_kernels_gate.so"))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_an_unreadable_hash_is_stale_not_an_error(sandbox):
+    """A co-user's / a root-owned hash must force a rebuild, never raise."""
+    _needs_gcc()
+    _src, _out = sandbox
+    lib_path = C.ensure("kernels_gate.c")
+    hash_path = C._state("kernels_gate.c", "")[1]
+    os.chmod(hash_path, 0o000)
+    try:
+        assert C._state("kernels_gate.c", "")[3] == "stale"
+        assert C.ensure("kernels_gate.c") == lib_path      # rebuilds
+    finally:
+        if os.path.exists(hash_path):
+            os.chmod(hash_path, 0o600)
+
+
 def test_a_successful_build_leaves_no_temp_file(sandbox):
     _needs_gcc()
     _src, out = sandbox

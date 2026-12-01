@@ -147,12 +147,23 @@ def detect_gcc():
     return p
 
 
+_umask_value = None
+
+
 def _umask():
-    """The process umask (read via a set/restore, which is atomic enough for a
-    build path: nothing else here creates files in another thread)."""
-    value = os.umask(0)
-    os.umask(value)
-    return value
+    """The process umask, read ONCE.
+
+    ``os.umask(0)`` followed by a restore leaves a window in which a FORKED
+    child (``shard``/``mpi_service``/``monitor`` all spawn one) inherits umask
+    0 and keeps it for life, so the read is memoised instead of repeated — and
+    there is nothing to gain from re-reading it: the build path never changes
+    the umask.
+    """
+    global _umask_value
+    if _umask_value is None:
+        _umask_value = os.umask(0)
+        os.umask(_umask_value)
+    return _umask_value
 
 
 def _build_one(src_name, lib_name):
@@ -164,20 +175,27 @@ def _build_one(src_name, lib_name):
     the source, not the bytes on disk).  The temporary file is chmodded to
     ``0777 & ~umask`` — the mode a direct gcc build gives — because ``mkstemp``
     creates 0600 and this directory may be a shared cache.
+
+    The source is passed as a RELATIVE NAME with the package as cwd, exactly as
+    the CUDA driver does — that is where a ``__FILE__`` would pick the checkout
+    path up, and the build key covers no path.  MEASURED: the CPU kernels
+    reference no ``__FILE__``, so neither spelling embeds the path and both give
+    the same bytes today (``kernels_cpu_v3.c``: ``24763cfe…`` either way).  The
+    rule is parity and a guard for the kernel that adds one, not a fix for a
+    defect visible now.
     """
     gcc = detect_gcc()
     if not gcc:
         return False
 
-    src_file = os.path.join(SCRIPT_DIR, src_name)
     out_file = os.path.join(BUILD_DIR, lib_name)
     os.makedirs(BUILD_DIR, exist_ok=True)
 
     fd, tmp = tempfile.mkstemp(dir=BUILD_DIR, prefix="tmp", suffix=".tmp")
     os.close(fd)                        # gcc writes the path itself
     try:
-        cmd = [gcc, *COMPILE_FLAGS, '-o', tmp, src_file, '-lm']
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        cmd = [gcc, *COMPILE_FLAGS, '-o', tmp, src_name, '-lm']
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=SCRIPT_DIR)
         if r.returncode != 0:
             print(f"CPU build FAILED for {lib_name}:", file=sys.stderr)
             print(r.stderr, file=sys.stderr)
@@ -219,9 +237,12 @@ def _state(src_name, tag):
     if not os.path.exists(lib_path):
         return lib_path, hash_path, key, "absent"
     if os.path.exists(hash_path):
-        with open(hash_path) as fh:
-            if fh.read().strip() == key:
-                return lib_path, hash_path, key, "current"
+        try:
+            stored = open(hash_path).read().strip()
+        except OSError:                 # another user's / a root-owned cache
+            stored = None
+        if stored == key:
+            return lib_path, hash_path, key, "current"
     return lib_path, hash_path, key, "stale"
 
 
@@ -238,7 +259,7 @@ def ensure(src_name, force=False):
         return lib_path
 
     print(f"tabpwa CPU: rebuilding {os.path.basename(lib_path)} "
-          f"({src_name} {'changed' if state != 'absent' else 'missing'})")
+          f"({'not built yet' if state == 'absent' else 'build key changed'})")
     if not _build_one(src_name, os.path.basename(lib_path)):
         return None
     _write_hash(hash_path, current)

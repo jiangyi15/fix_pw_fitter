@@ -639,6 +639,18 @@ def _compiler_flags():
 
 # ── build one variant ───────────────────────────────────────────
 
+_umask_value = None
+
+
+def _umask():
+    """The process umask, read ONCE (a set/restore races with a fork)."""
+    global _umask_value
+    if _umask_value is None:
+        _umask_value = os.umask(0)
+        os.umask(_umask_value)
+    return _umask_value
+
+
 def _build_one(src_name, out_file):
     """Compile a single .cu -> the (already tag-suffixed) out_file.
 
@@ -664,6 +676,10 @@ def _build_one(src_name, out_file):
             print(f"\n  nvcc failed on {src_name}:\n{r.stderr[-2000:]}",
                   file=sys.stderr)
             return False
+        # mkstemp is 0600 and the compiler's output keeps it, which leaves a
+        # built kernel unreadable (so unloadable) to a co-user of a shared
+        # BUILD_DIR/cache; give it the mode a direct compile would.
+        os.chmod(tmp, 0o777 & ~_umask())
         os.replace(tmp, out_file)
         return True
     finally:

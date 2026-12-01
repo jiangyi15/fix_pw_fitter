@@ -623,6 +623,28 @@ def test_a_manifest_package_builds_outside_itself(tmp_path, monkeypatch):
     assert str(tmp_path / "cache") in mod.BUILD_DIR
 
 
+def test_a_built_kernel_gets_the_umask_mode(tmp_path, monkeypatch):
+    """`mkstemp` is 0600 and the compiler keeps it: a built kernel must get the
+    mode a direct compile gives, or a co-user of a shared BUILD_DIR cannot read
+    (and so cannot dlopen) it."""
+    out = tmp_path / "libx.so"
+
+    class Done:
+        returncode = 0
+        stdout = stderr = ""
+
+    def fake_run(cmd, **kw):
+        with open(cmd[cmd.index("-o") + 1], "wb") as fh:
+            fh.write(b"#fake")
+        return Done()
+
+    monkeypatch.setattr(B, "find_nvcc", lambda: "/usr/bin/true")
+    monkeypatch.setattr(B, "_compiler_flags", lambda: ["cc"])
+    monkeypatch.setattr(B.subprocess, "run", fake_run)
+    assert B._build_one("kernels_x.cu", str(out)) is True
+    assert out.stat().st_mode & 0o777 == 0o777 & ~B._umask()
+
+
 def test_a_failed_compile_leaves_the_target_untouched(tmp_path, monkeypatch):
     """The compile is atomic: an interrupted/failed build must not truncate a
     file that `ensure` (or a manifest) would load."""

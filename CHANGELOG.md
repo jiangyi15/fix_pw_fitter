@@ -350,7 +350,14 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   library older than the source).  One name per source now (see Changed), the
   build key also covers the compile FLAGS, and the library is written to a
   private temporary name and `os.replace`d, so a failed or killed build can no
-  longer truncate the loaded binary while its hash still matches.
+  longer truncate the loaded binary while its hash still matches.  The source is
+  compiled by NAME with the package as cwd (parity with the CUDA driver; no CPU
+  kernel references `__FILE__`, so both spellings give the same bytes today),
+  an unreadable hash
+  (another user's cache) is reported stale instead of raising, and the umask is
+  read once — a set/restore window is inherited by a forked child.  The CUDA
+  driver got the same chmod: a built kernel was mode `0711`, unreadable (and so
+  unloadable) to a co-user of a shared build directory.
 - The `-lmvec` probe in `src/tabpwa/cpu/build.py` could never succeed (it passed
   the source and `-o` twice, so every probe was a duplicate-symbol link error)
   and the `-fno-tree-vectorize` fallback was what always ran.  The flags are now

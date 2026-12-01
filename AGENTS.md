@@ -707,8 +707,15 @@ forced build the loader returned a library older than the source).  The build
 key is source + tag + compiler version + `COMPILE_FLAGS` + the resolved
 `-march=native` target, so the recipe is part of it, and the compile writes a
 private temporary name and `os.replace`s it (chmod `0777 & ~umask`, because
-`mkstemp` creates 0600 and the directory may be a shared cache) — a failed or
-killed build cannot truncate the loaded binary while its hash still matches.
+`mkstemp` creates 0600 and the directory may be a shared cache; the umask is
+read ONCE, since a set/restore window is inherited by a forked child) — a failed
+or killed build cannot truncate the loaded binary while its hash still matches.
+The source is passed by NAME with the package as cwd (the CUDA driver's rule —
+where a `__FILE__` would pick the checkout path up; measured, no CPU kernel
+references one, so both spellings give the same bytes today), and an UNREADABLE
+hash (another user's or a root-owned cache) is STALE, never an exception.
+The CUDA `_build_one` got the same chmod: its `mkstemp` output was mode 0711,
+unreadable — so unloadable — to a co-user of a shared directory.
 `-fno-tree-vectorize` is EXPLICIT: the probe that used to choose it could never
 succeed (it passed the source and `-o` twice, so every probe was a
 duplicate-symbol link error) and was in fact the fallback.  Fixing that changed
