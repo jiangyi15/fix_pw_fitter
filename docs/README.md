@@ -23,6 +23,18 @@ the design first; then update the implementation file with what was built.
 | [`decay_model_design.md`](decay_model_design.md) | design | implemented v1 (registry + `H` basis; CP stays refused) |
 | [`decay_model.md`](decay_model.md) | implementation | v1 in the tree; files, behaviour, limits, gates |
 | [`path_map.md`](path_map.md) | implementation / usage | in the tree |
+| [`backends.md`](backends.md) | implementation | the backend catalog, measured per-flag notes and kernel history |
+| [`build.md`](build.md) | implementation | CUDA/CPU builds, packaging, split wheels, AppImage |
+| [`preprocess.md`](preprocess.md) | implementation | the momentum → row stage and its pipeline |
+| [`fwd.md`](fwd.md) | implementation | forward-mode duals (`tabpwa.fwd`) |
+| [`amplitude_models.md`](amplitude_models.md) | implementation | polarised, basis (`pwa_gen`), `resolution_size`, spline, barriers |
+| [`joint_fit.md`](joint_fit.md) | implementation | `JointFitter`, broadcast, stacked plots |
+| [`dispersive_design.md`](dispersive_design.md) | design | **not implemented** |
+| [`parameter_transforms.md`](parameter_transforms.md) | implementation | `tabpwa/param/`: pipeline, bounds, priors, `CKProduct` |
+| [`architecture.md`](architecture.md) | implementation | three layers, event data, data flow, CK layout, sizing |
+| [`toy.md`](toy.md) | implementation | toy samples: law, ceiling, cache, background column |
+| [`monitor.md`](monitor.md) | implementation | subprocess sampling and the `free_bytes` probe |
 
-The backend/kernel architecture lives in `AGENTS.md`; this directory holds the
-design and deployment documents that would make that file unwieldy.
+`AGENTS.md` is the agent RULEBOOK: policies, invariants, the compact backend
+catalog and this map.  Detail — the measurements, build recipes, model
+internals, the data flow — lives in this directory, one topic per file.
