@@ -4,7 +4,7 @@ The compiled row kernel (`cpu._kin`) consumes THIS, not the model: particle
 names, decay objects and the spin algebra stay in Python, and what crosses the
 boundary is a handful of int arrays — the same shape the C prototype used.
 
-    plan = KinematicsPlan.build(model)          # from the model (and its kc)
+    plan = KinematicsPlan.build(tree)           # from the decay tree only
     rows = KinematicsKernel(plan).rows(momenta) # mass / q / angle
 
 What the plan carries per topology (`tid`, the kernel's block slot):
@@ -84,23 +84,26 @@ class KinematicsPlan:
         return self.n_blocks * self.n_topo
 
     @classmethod
-    def build(cls, model, kernel_config=None, *, cm_boost=True):
-        """Derive the plan from *model* (and its kernel config)."""
-        from tabpwa.helicity_angle import decay_chain_leaves, to_spin
+    def build(cls, model, *, cm_boost=True):
+        """Derive the plan from the DECAY TREE (a model is accepted for it).
+
+        Nothing here reads a kernel config: the angle layout is
+        ``canonical_variables`` on the tree's vertex count, and the per-topology
+        phi-sum column is ``phi_mix_for_chain`` — both tree facts.
+        """
+        from tabpwa.helicity_angle import (canonical_variables,
+                                           decay_chain_leaves,
+                                           phi_mix_for_chain, to_spin)
         from tabpwa.momenta_to_angles import _subtree_sets
-        from tabpwa.pwa_build import _duck_chain_from_struct
+        from tabpwa.pwa_build import _duck_chain_from_struct, spinful_finals
 
-        kc = kernel_config if kernel_config is not None else \
-            model.build_kernel_config()
-        finals = [str(f) for f in model.finals]
+        tree = getattr(model, "decay_tree", model)
+        finals = [str(f) for f in tree.finals]
         nf = len(finals)
-        spinful = [nm for nm in finals
-                   if to_spin((model.dic.get("particle", {}).get(nm) or {})
-                              .get("J", 0)) != 0]
-
+        spinful = spinful_finals(tree)
         chains = {}
-        for _, chain in model.full_decay.get_partial_waves():
-            chains[model.topo_index[chain.topo_id()]] = chain
+        for _, chain in tree.full.get_partial_waves():
+            chains[tree.topo_index[chain.topo_id()]] = chain
         if needs_alignment_columns(len(chains), len(spinful)):
             raise ValueError(
                 "cpu_kin: the row kernel does not produce the alignment Euler "
@@ -108,16 +111,16 @@ class KinematicsPlan:
                 f"spinful finals {spinful} are shared by "
                 f"{len(chains)} active topologies; keep the numpy preprocessor "
                 "for this model")
-        n_topo = int(model.n_topo)
-        n_res = int(model.n_res)
-        n_decay = int(model.n_decay)
+        n_topo = int(tree.n_topo)
+        n_res = int(tree.n_res)
+        n_decay = int(tree.n_decay)
 
         leaf, ch0, ch1, sub_first, sub_len, sub_slot = [], [], [], [], [], []
         node_first, node_count = [], []
         for tid in range(n_topo):
             chain = chains.get(tid)
             if chain is None:                     # a declared pairing with no
-                chain = _duck_chain_from_struct(model, tid)   # partial waves
+                chain = _duck_chain_from_struct(tree, tid)    # partial waves
             decays = list(chain.decays)
             if len(decays) != n_decay:
                 raise ValueError(
@@ -165,27 +168,23 @@ class KinematicsPlan:
                 sub_slot.extend(members)
 
         # ONE column layout for every topology (a binary tree's vertex count
-        # is fixed by its final count); only the phi-sum COLUMN varies.
-        variables = kc.get("variables")
-        if not variables:
-            raise ValueError("cpu_kin: the kernel config has no angle variables")
+        # is fixed by its final count); only the phi-sum COLUMN varies.  Both
+        # are TREE facts, so no kernel config is involved.
+        # the same field the tree used to size `n_angles` (J == 0 -> 2n-3)
+        top_j0 = to_spin((tree.particle_spec.get(tree.top) or {})
+                         .get("J", 0)) == 0
+        variables = canonical_variables(int(n_decay), top_j0=top_j0)
         n_comp = int(len(variables))
         var_vertex = np.asarray([int(v) for v, _k in variables], np.int32)
         var_kind = np.asarray([0 if str(k) == "phi" else 1
                                for _v, k in variables], np.int32)
         # `phi_mix[tid]` is the phi column that reads `phi_sibling + phi_1`
         # (a spinless sibling topology), or -1
-        mix = list(kc.get("phi_mix") or [])
-        if mix and len(mix) != n_topo:
-            raise ValueError(
-                f"cpu_kin: phi_mix has {len(mix)} entries for {n_topo} "
-                "topologies")
-        mix = mix + [-1] * (n_topo - len(mix))
-        phi_mix = np.asarray([int(m) for m in mix], np.int32)
-        if int(np.asarray(kc["angle_k"]).shape[1]) != n_comp:
-            raise ValueError(
-                "cpu_kin: kc['variables'] and kc['angle_k'] disagree on the "
-                "angle column count")
+        mix = []
+        for tid in range(n_topo):
+            ch = chains.get(tid) or _duck_chain_from_struct(tree, tid)
+            mix.append(phi_mix_for_chain(ch, top_j0=top_j0))
+        phi_mix = np.asarray(mix, np.int32)
         if var_vertex.max(initial=-1) >= n_decay:
             raise ValueError("cpu_kin: an angle column names a vertex the "
                              "chains do not have")
@@ -198,7 +197,7 @@ class KinematicsPlan:
                 raise ValueError(
                     f"cpu_kin: phi_mix[{tid}] = {m} is not a phi column")
 
-        blocks = list(model.decay_tree.block_orders())
+        blocks = list(tree.block_orders())
         blk_order = np.asarray([list(o) for o, _cp in blocks], np.int32)
         blk_cp = np.asarray([bool(cp) for _o, cp in blocks], np.int32)
 

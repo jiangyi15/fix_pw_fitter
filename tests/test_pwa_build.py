@@ -459,38 +459,16 @@ def _circ(d):
     return float(np.minimum(d, 2 * np.pi - d).max())
 
 
-def test_the_4pi_tree_fill_matches_the_time_dependent_layout():
-    """The tree fill must supply exactly the columns the legacy 24-row TD
-    layout does (that layout IS the production convention, and it is what the
-    angular monomial gauge — drop ``phi_1`` — expresses).
+def test_the_4pi_canonical_columns_are_topology_aware():
+    """`variables` is the topology-independent LAYOUT and `phi_mix` the ONE
+    per-topology phi-sum column.
 
-    ``config_angle`` mixes a SIBLING topology with two NESTED ones, and the
-    frame-dependent azimuth differs between them: the LAYOUT is shared, while
-    ``phi_mix`` names the ONE phi column that carries ``phi_sibling + phi_1``
-    per topology (``-1`` = none).
+    The tree-vs-legacy layout equality is owned by
+    ``tests/test_momenta_to_data.py::test_flavour_tag_fills_the_4pi_layout_by_the_tree``;
+    this test pins the DECLARATION (``config_angle`` mixes a sibling topology
+    with two nested ones, so only topology 0 carries the sum).
     """
-    from tabpwa.pwa_build import build_tree_event_data
-    model = build_amplitude_model("tests/config_angle.yml")
-    kc = model.build_kernel_config()
-    nf = len(model.finals)
-    rs = np.random.RandomState(3)
-    mom = rs.uniform(-1, 1, size=(25, nf, 4))
-    mom[:, :, 0] = np.sum(np.abs(mom[:, :, 1:]), axis=-1) + 0.4
-
-    chains = {int(model.topo_index[ch.topo_id()]): ch
-              for _, ch in model.full_decay.get_partial_waves()}
-    tree = np.asarray(build_tree_event_data(model, kc, chains, mom)["angle"])
-
-    # both take momenta in `finals` order — the model builder reorders into the
-    # legacy fill's own column order internally
-    legacy = np.asarray(model.build_event_data(
-        mom, kc, frac=np.full(25, 0.5), time=np.zeros(25))["angle"])
-    assert tree.shape == legacy.shape == (25, 24, 3)
-    # the fp64 angle flow floor (a near-forward `acos` loses ~1e-11 on some
-    # draws); the two layouts are the SAME computation otherwise
-    assert _circ(tree - legacy) < 1e-9
-
-    # the column list is topology-independent; the SUM column is per topology
+    kc = build_amplitude_model("tests/config_angle.yml").build_kernel_config()
     assert kc["variables"] == [(2, "phi"), (1, "theta"), (2, "theta")]
     assert kc["phi_mix"] == [0, -1, -1]
     # a spinning top has no gauge freedom: no phi-sum column at all

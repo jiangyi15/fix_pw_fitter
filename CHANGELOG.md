@@ -25,15 +25,14 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   `mass`/`q`/`angle` for a batch.  MEASURED 120× over the numpy reference on a
   five-final config (0.55 Mev/s numpy → 3.55 single-thread = 6.5×, 44 Mev/s at
   16 threads = 80×, 5·10⁵ events); gated
-  `allclose(rtol=atol=1e-12)` on seven fixture shapes, including five finals
+  as a per-quantity MAX diff on seven fixture shapes, including five finals
   (three levels), identical/CP blocks, a `J=1/2` final and the TD 4π geometry.
   It refuses the ALIGNMENT case (spinful finals shared by more than one active
-  topology, where the numpy fill appends Euler columns).  The TD model gets a
-  SEPARATE class under the same name (`kernel`), `TDKernelPreprocessor`, which
-  adds nothing but the model's declared per-event columns (`frac`/`time`) as a
-  pass-through — the base class branches on no model and no structure, and no
-  `B→4π` rule is needed because the tree rows already coincide with the legacy
-  24-row fill.
+  topology, where the numpy fill appends Euler columns).  The model's declared
+  per-event columns (`frac`/`time`) arrive as constructor arguments and pass
+  through, a missing one at its declared default — the class branches on no
+  model and no structure, and no `B→4π` rule is needed because the tree rows
+  already coincide with the legacy 24-row fill.
   A node's subtree sum is now SORTED (both the numpy path and the kernel):
   `_subtree_sets` returns a set, so an unsorted sum followed `PYTHONHASHSEED` and
   an inner 4-momentum (hence `mass`/`q`, the barrier factors and the last bits
@@ -45,11 +44,11 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   `data.preprocessor` — a name, a dict with kwargs, or a LIST, which is a
   pipeline — one dict in, one dict out (`momenta` plus the per-event columns), so
   every stage is `data -> data` and no stage declares a role: the order is the
-  whole contract.  The default `numpy`
-  delegates to the model's own builder, so every model keeps its layout and the
-  seam is `array_equal` to it; an unknown name fails at construction with the
-  registered list.  A model alone builds a working preprocessor (the kernel
-  config is optional and resolved lazily).  A precomputed `{prefix}_arr` sample
+  whole contract.  Each stage IMPLEMENTS the rows from the decay tree (no
+  model, no kernel config); `numpy` is the reference and `kernel` the compiled
+  sibling, so the seam is `array_equal` to the primitive; an unknown name fails
+  at construction with the registered list.  A model alone builds a working
+  preprocessor (the tree and the declared columns are all it needs).  A precomputed `{prefix}_arr` sample
   bypasses it; both toy engines (the generic accept–reject/background loop and
   the TD `toy_generator`) use the same builder, so a toy's rows cannot come from
   a different layout than the fit's (the TD engine's `dat_order → finals` column
@@ -254,6 +253,24 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- The row builder is a PREPROCESSOR implementation, not a model method.  The
+  `numpy` stage now fills from the DECAY TREE (`build_tree_event_data(tree, None,
+  …)`, deriving `variables`/`phi_mix` itself) and the compiled `kernel` stage
+  likewise builds its plan from the tree — neither takes a kernel config, and
+  neither holds the model.  A stage carries only the model's COLUMN
+  DECLARATIONS (`extra_columns`/`extra_defaults`), so `model.build_event_data`
+  is a compatibility shim that delegates to the `numpy` stage and every
+  consumer (loader, toys, `scripts/mass_bin_*`, `benchmarks/`) asks
+  `Fitter.preprocessor`.  The TD 4π route no longer has a structure rule: it is
+  the same tree fill, and the legacy fixed-order 24-row layout is its own stage
+  (`preprocessor: legacy`, TD only, and it REFUSES a tree that is not the 4pi
+  shape — four pion finals in two identical pairs, 8 blocks x 3 topologies), so
+  `momenta_to_data` is reachable by an explicit choice and by nothing else.  Numerical note: the TD 4π momenta route is now the tree fill, so
+  its `mass`/`q` agree with `momenta_to_data` at ~1e-14 and its angles at
+  1e-13…1e-11, instead of being bit-identical (it used to call it); the `_arr` samples are unaffected
+  (they bypass the preprocessor).  `test_flavour_tag_fills_the_4pi_layout_by_the_tree`
+  and the toy gate pin it at 1e-12.
+
 - `decay_angles_vectorized` — the momentum→angle stage, ~78 % of
   `build_event_data` — is **1.66×** faster on the angle stage and **1.53×**
   (3-pole fixture) / **1.40×** (flat fixture) on the whole row build at 200 k
@@ -439,22 +456,18 @@ disagreement).  The column is NOT "sum first":
   cannot see it) in `tests/test_pwa_build.py`; and the global-rotation
   invariance of the compiled kernel rows (J=0 fixtures) in
   `tests/test_preprocessor.py`.
-- `FlavourTagMix.build_event_data`'s legacy 4π branch read its input columns in
-  the WRONG order: every `build_event_data` takes momenta in `finals` order (the
-  loader reorders the file into it), while `momenta_to_data` documents the
-  file's order (`data.dat_order`).  When those differ — as in `config_angle`
-  (`finals` = `[pip1, pip2, pim1, pim2]`, `dat_order` = `[pip1, pim1, pip2,
-  pim2]`) — the momenta route silently mixed the two pairs.  It now reorders
-  `finals` → `dat_order` before the legacy fill.  The TD toy engine
-  (`toy_generator`) applied the same fix on its own hand-off: it emits the
-  generator's documented order, so it now maps into `finals` order before the
-  preprocessor — without that the rows it returned described the column-swapped
-  momenta (measured: mass off by 3.7, angle by 6.3), which
+- The TD 4π momenta route is now the TREE fill like every other structure
+  (the legacy `momenta_to_data` branch is retired), so the old column-order
+  defect cannot recur: the preprocessor takes momenta in `finals` order — what
+  the loader passes — and the one caller that does NOT go through the loader,
+  the TD toy engine (`toy_generator`), maps its generator's `data.dat_order`
+  into `finals` order itself (without that its rows described the
+  column-swapped momenta; measured mass off by 3.7, angle by 6.3).  Pinned by
   `tests/test_gen_toy.py::test_the_td_toy_rows_describe_the_momenta_it_returns`
-  now pins.  Its `bkg` SHAPE default is
-  also ones now, matching the tree branch and the toy (only `momenta_to_data`'s
-  own `bkg_raw` keeps zeros), so switching `preprocessor: numpy` ↔ `kernel`
-  cannot change the background column.
+  and `test_flavour_tag_fills_the_4pi_layout_by_the_tree` (which checks the tree
+  rows against `momenta_to_data` at 1e-12).  The `bkg` SHAPE default is ones for
+  every route, so switching `preprocessor: numpy` ↔ `kernel` cannot change the
+  background column (`momenta_to_data`'s own `bkg_raw` keeps its zero default).
 - The CPU build could certify a STALE library as current.  The hash file is
   keyed by the source, and `python -m tabpwa.cpu.build` built
   `libcpu_kernels_cpu_v3.so` while the `cpu_v3`/`cpu64_v3` loader loaded

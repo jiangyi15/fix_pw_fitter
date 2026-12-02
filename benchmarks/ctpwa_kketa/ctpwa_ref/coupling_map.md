@@ -125,7 +125,7 @@ coexist in one process (their backends are mutually exclusive and ours is the
    with `p[0] = p[w] = 1` for the interference term.  Use
    `polarization: ["1","-1"]` (their default is 3) and ~2000 events; ~15 s per
    call on the CPU backend.
-2. **ours**: `model.build_event_data(momenta, kc)` on the same events, then
+2. **ours**: `fitter.preprocessor({"momenta": momenta})` on the same events, then
    `compute(params, handle, norm=None)` with `ck[w] = 1` and with
    `ck[0] = ck[j] = 1`, for `j = 0..33`.
 3. **merge** (pure numpy): match waves by Pearson correlation of the one-hot

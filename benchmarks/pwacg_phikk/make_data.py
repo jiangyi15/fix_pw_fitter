@@ -22,9 +22,9 @@ Two steps, both framework code — no hand-written angle kinematics:
    i.e. rejection sampling in the (m12, m34) plane with that weight and
    isotropic, independent directions at each vertex.
 
-3. `model.build_event_data(momenta, kc)` — the same conversion
-   `Fitter.load_momenta_conf` uses, so `mass` / `q` / `angle` are laid out the
-   way the kernels index them.
+3. `fitter.preprocessor({"momenta": momenta})` — the same conversion
+   `Fitter.load_momenta_conf` uses (the `numpy` stage fills from the decay tree),
+   so `mass` / `q` / `angle` are laid out the way the kernels index them.
 
 It also writes the **reference-framework contract** so both sides time the
 same events (`data/Momentum_kk.npz`, and `data/Momentum_kk_phsp.npz` for the
@@ -213,7 +213,6 @@ def main():
     amp = str(dic.get("amp_model", "pwa"))
     ref = "numpy_flat" if amp in ("pwa_gen", "pwa_basis") else "numpy_pwa"
     f = Fitter(a.config, backend=ref)
-    kc = f.kernel_config
     model = f.model
     # the matched (no-symmetry) model must carry exactly the reference's 24
     # amplitude components (2 + 5 + 2 + 5 + 5 + 5, one chain per resonance);
@@ -246,10 +245,10 @@ def main():
             mom_k, _masses = generate_cascade_phsp(M_top, m_k, m, seed=seed + k)
             chunks.append(mom_k)
         mom = np.concatenate(chunks)
-        ev = model.build_event_data(mom, kc)
+        ev = f.preprocessor({"momenta": mom})
         ev = {k: np.asarray(v) for k, v in ev.items()}
         ev["weight"] = np.ones(len(mom))
-        # `build_event_data` already emits `bkg` (ones); the loader does not read
+        # the row builder already emits `bkg` (ones); the loader does not read
         # that key (`Fitter.load_npz` wants `bkg_raw`, else ones).  The background
         # term is inert because `data.purity: 1.0` zeroes its scale.
         print(f"  {n:,} events: momenta {mom.shape} -> mass {ev['mass'].shape} "
@@ -341,7 +340,7 @@ def main():
 
     # ── the reference framework's contract, from the SAME four-momenta ────
     #
-    # Mapping gates.  `build_event_data` fills mass slot 0 with the invariant
+    # Mapping gates.  The row builder fills mass slot 0 with the invariant
     # mass of decay 1 (`phires -> Kp1 Km1`) and slot 1 with decay 2
     # (`R -> Kp2 Km2`), so the ref pairing is correct exactly when
     #   M(Kp + Km) == mass[:, 0]   and   M(Pip + Pim) == mass[:, 1].

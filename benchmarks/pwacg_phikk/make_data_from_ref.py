@@ -23,7 +23,7 @@ part and dots with the metric `diag(-1, -1, -1, 1)` (`Tensor/BASE.py`).
     Pip, Pim  the f pair        (Kp2, Km2)
 
 `Pip`/`Pim` are a misnomer carried over from a ππ model; in the kk demo they are
-the kaons of the resonance side.  This framework's `build_event_data` wants
+the kaons of the resonance side.  This framework's row builder wants
 **(E, px, py, pz)**, which is the one transformation applied here.
 
 ## Which archive members
@@ -87,9 +87,8 @@ def find_in_zip(zpath, wanted):
 
 
 def convert(ref_path, f, out_dir, tag):
-    kc = f.model.build_kernel_config()
     momenta = load_ref_momenta(ref_path)
-    data = f.model.build_event_data(momenta, kc)
+    data = f.preprocessor({"momenta": momenta})
     os.makedirs(out_dir, exist_ok=True)
     dst = os.path.join(out_dir, f"{tag}.npz")
     np.savez(dst, **data)

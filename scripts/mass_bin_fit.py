@@ -58,7 +58,7 @@ def _load(f, path, n_comp):
     order = conf.get("dat_order") or list(f.model.finals)
     perm = [list(order).index(x) for x in f.model.finals]
     mom = np.asarray(np.load(path), float)[:, perm]
-    return f.model.build_event_data(mom, f.kernel_config)
+    return f.preprocessor({"momenta": mom})
 
 
 def _subset(d, mask):

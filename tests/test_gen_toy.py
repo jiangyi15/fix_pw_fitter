@@ -731,6 +731,10 @@ def test_the_td_toy_rows_describe_the_momenta_it_returns():
     ev = toy_generate(f, 10, seed=3)
     ref = momenta_to_data(ev["momenta"])
     n = len(ev["momenta"])
-    assert np.array_equal(ev["data"]["mass"].reshape(n, 24, 2), ref["mass"])
-    assert np.array_equal(ev["data"]["q"].reshape(n, 24, 3), ref["q"])
-    assert np.array_equal(ev["data"]["angle"], ref["angles"])
+    # the tree fill, so the legacy layout is matched at the fp64 floor, not
+    # bit for bit
+    assert np.allclose(ev["data"]["mass"].reshape(n, 24, 2), ref["mass"],
+                       atol=1e-12)
+    assert np.allclose(ev["data"]["q"].reshape(n, 24, 3), ref["q"], atol=1e-12)
+    d = np.abs(ev["data"]["angle"] - ref["angles"]) % (2 * np.pi)
+    assert np.minimum(d, 2 * np.pi - d).max() < 1e-9

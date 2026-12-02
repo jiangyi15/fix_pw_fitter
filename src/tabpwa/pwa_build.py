@@ -643,6 +643,19 @@ def pwa_event_data_tree(cfg, kc, chains_by_topo, momenta, spinful_names=(),
             "weight": np.ones(n), "bkg": np.ones(n)}
 
 
+def spinful_finals(tree):
+    """Names of ``tree.finals`` with non-zero spin, in tree column order.
+
+    Read off the chains' leaf PARTICLES, so a caller needs no model/config —
+    only the decay tree (a finalless/duck topology's names are covered by the
+    chains that do declare them).
+    """
+    from tabpwa.helicity_angle import to_spin
+    spec = tree.particle_spec
+    return [str(nm) for nm in tree.finals
+            if to_spin((spec.get(nm) or {}).get("J", 0)) != 0]
+
+
 # ── generic identical-particle / CP block expansion ──────────────────────
 def block_orders(finals, data):
     """Block column orders from a config ``data`` section."""

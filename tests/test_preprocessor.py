@@ -1,12 +1,13 @@
 """The preprocessor seam: momenta (+ extras) -> the arrays a kernel loads.
 
-The model OWNS the layout; this file pins the SEAM around it:
+Each stage IMPLEMENTS the rows from the decay tree (no model, no kernel
+config).  This file pins the seam:
 
-* the reference (``numpy``) preprocessor is ``array_equal`` to
-  ``model.build_event_data`` for every model family (``pwa``, ``pwa_gen``, the
-  TD model) — so the seam cannot drift from the implementation it wraps;
-* the KERNEL CONFIG IS OPTIONAL: a model alone builds a working preprocessor
-  (a standalone consumer has no ``Fitter``);
+* ``numpy`` is ``array_equal`` to ``pwa_build.build_tree_event_data`` on the
+  tree for every model family (``pwa``, ``pwa_gen``, the TD model), and the
+  other stages are gated against it;
+* a MODEL alone builds a working preprocessor (the tree and the declared
+  columns are derived; a bare tree needs no ``Fitter``);
 * selection: name / dict / the legacy list form / ``data.preprocessor`` / the
   ``Fitter`` kwarg, in that precedence, with an unknown name failing loudly;
 * a precomputed ``{prefix}_arr`` sample BYPASSES the preprocessor — those arrays
@@ -54,39 +55,60 @@ def _inputs(mom, w, b, extras=None):
 # ── the reference is the model's own builder ─────────────────────────
 
 @pytest.mark.parametrize("cfg,backend", CONFIGS)
-def test_the_reference_is_the_model_builder(cfg, backend):
+def test_the_numpy_stage_is_the_tree_fill(cfg, backend):
+    """The stage's rows are `build_tree_event_data` on the DECAY TREE — the
+    primitive, not a model method (a model no longer implements a fill).
+
+    This pins the WIRING (the spinful list, `chunk`, the kc-free branch); the
+    numerical references are the kernel-vs-numpy gate and the legacy
+    bit-equality gate."""
+    from tabpwa.pwa_build import build_tree_event_data, spinful_finals
+
     f = _fitter(cfg, backend)
     mom, w, b = _sample(f)
     extras = _extras(f, len(mom))
     got = f.preprocessor(_inputs(mom, w, b, extras))
-    ref = f.model.build_event_data(mom, f.kernel_config, weight=w, bkg=b,
-                                   **(extras or {}))
-    assert set(got) == set(ref)
-    for key in ref:
-        assert np.array_equal(got[key], ref[key]), key
+
+    tree = f.model.decay_tree
+    chains = {int(tree.topo_index[ch.topo_id()]): ch
+              for _, ch in tree.full.get_partial_waves()}
+    ref = build_tree_event_data(tree, None, chains, mom,
+                                spinful_names=spinful_finals(tree))
+    for key in ("mass", "q", "angle"):
+        assert np.array_equal(np.asarray(got[key]), np.asarray(ref[key])), key
+    assert np.array_equal(got["weight"], np.asarray(w))
+    assert np.array_equal(got["bkg"], np.asarray(b))
+    for key in extras:
+        assert np.array_equal(got[key], np.asarray(extras[key])), key
 
 
 @pytest.mark.parametrize("cfg,backend", CONFIGS)
 def test_a_model_alone_builds_a_working_preprocessor(cfg, backend):
-    """No kernel config handed in: the property resolves it from the model."""
+    """Only the model is handed in: the stage derives the tree and the
+    declared columns, and needs no kernel config."""
     f = _fitter(cfg, backend)
     mom, w, b = _sample(f)
     p = create_preprocessor(None, model=f.model)
+    assert p.tree is f.model.decay_tree
+    assert p.columns == tuple(getattr(f.model, "extra_columns", ()))
     got = p(_inputs(mom, w, b))
-    ref = f.model.build_event_data(mom, f.kernel_config, weight=w, bkg=b)
-    for key in ref:
-        assert np.array_equal(got[key], ref[key]), key
+    assert got["mass"].shape[0] == len(mom)
 
 
-def test_the_kernel_config_is_resolved_once_and_shared():
-    f = _fitter("tests/config_pwa.yml", "numpy_pwa")
-    p = create_preprocessor(None, model=f.model)
-    kc = p.kernel_config
-    assert p.kernel_config is kc                    # resolved once, cached
-    # ... and a caller that already has one hands it over (no rebuild)
-    from tabpwa.preprocess import create_preprocessor as make
-    q = make("numpy", model=f.model, kernel_config=f.kernel_config)
-    assert q.kernel_config is f.kernel_config
+def test_a_stage_holds_the_tree_and_the_declarations_not_the_model():
+    """A stage is built from the tree plus the model's column DECLARATIONS; no
+    kernel config exists on it, and a bare tree builds the same plan."""
+    from tabpwa.kinematics import KinematicsPlan
+
+    f = _fitter("tests/config_angle.yml")
+    p = create_preprocessor("kernel", model=f.model)
+    assert p.tree is f.model.decay_tree
+    assert p.columns == ("frac", "time")
+    assert p.defaults == {"frac": 0.5, "time": 0.0}
+    assert not hasattr(p, "kernel_config"), "the kc is not a stage input"
+    plan = KinematicsPlan.build(f.model.decay_tree)
+    assert plan.n_comp == p.plan.n_comp
+    assert np.array_equal(plan.var_vertex, p.plan.var_vertex)
 
 
 # ── selection ────────────────────────────────────────────────────────
@@ -265,12 +287,13 @@ def test_the_kernel_preprocessor_is_registered_for_every_structured_model():
     """`kernel` is a per-model registration, not a universal one: it needs a
     tree-shaped row layout, which the `pwa`, `pwa_gen` and TD models all have.
     The TD 4pi geometry is NOT a special case — the kernel branches on no
-    structure (its tree rows coincide with the legacy 24-row fill there); a
-    genuinely different layout would be its own registered preprocessor."""
+    structure (its tree rows coincide with the legacy 24-row fill there).  The
+    registration is a model-scoped OPT-IN: the plan itself needs only the tree,
+    but the registry is per model, so a bare tree resolves the universal stages
+    only."""
     for model in ("pwa", "pwa_gen", "flavour_tag_mix"):
         assert "kernel" in preprocessors_for_model(model), model
-    # the TD model gets its OWN preprocessor under the same name: it accepts
-    # (and default-fills) the mixing columns, the `pwa` one refuses them
+    # the SAME class serves TD; its declared columns arrive from the model
     td = _fitter("tests/config_angle.yml", preprocessor="kernel")
     pwa = _fitter("tests/config_pwa_gen.yml", preprocessor="kernel")
     mom, _w, _b = _sample(td)
@@ -304,7 +327,7 @@ def test_the_kernel_preprocessor_refuses_an_unsupported_column():
 def test_the_kernel_preprocessor_drives_a_toy(cfg):
     """The toy routes through the preprocessor, so a kernel build must produce a
     usable sample (shapes and a finite P), not just rows — the TD model through
-    its OWN engine and its OWN preprocessor class."""
+    its OWN engine (and the same `kernel` class, with its declared columns)."""
     f = Fitter(cfg, autoload=False, preprocessor="kernel")
     f.apply_constrains()
     x0 = f.initial_values(seed=1)
@@ -420,7 +443,7 @@ def test_the_kernel_rows_are_rotation_invariant_for_a_spinless_top(cfg):
     from tabpwa.cpu._kin import KinematicsKernel
 
     f = _fitter(cfg)
-    plan = KinematicsPlan.build(f.model, f.kernel_config)
+    plan = KinematicsPlan.build(f.model)
     mom, _w, _b = _sample(f, n=40, seed=5)
     rot = mom.copy()
     rot[:, :, 1:] = np.einsum("ij,enj->eni",
@@ -432,3 +455,92 @@ def test_the_kernel_rows_are_rotation_invariant_for_a_spinless_top(cfg):
         if key == "angle":              # an angle is periodic
             d = np.minimum(d % (2 * np.pi), 2 * np.pi - d % (2 * np.pi))
         assert d.max() < 1e-10, (key, cfg, float(d.max()))
+
+
+def test_the_legacy_stage_is_a_separate_fixed_order_fill():
+    """`legacy` is its OWN stage, selected by name: it takes the FILE's
+    `dat_order` (the loader has mapped it to `finals`, so the stage maps back)
+    and emits `momenta_to_data`'s 24-row layout bit for bit.
+
+    Nothing routes to it — `numpy` and `kernel` keep the single `finals`
+    convention, and selecting it on a model whose tree is not the 4pi shape
+    raises at construction."""
+    from tabpwa.momenta_to_data import momenta_to_data
+
+    assert "legacy" in preprocessors_for_model("flavour_tag_mix")
+    assert "legacy" not in preprocessors_for_model("pwa")
+
+    f = _fitter("tests/config_angle.yml", preprocessor="legacy")
+    mom, w, b = _sample(f)                       # `_sample` is finals order
+    gen = ["pip1", "pim1", "pip2", "pim2"]       # the legacy documented order
+    finals = [str(x) for x in f.model.finals]
+    mom_gen = mom[:, [finals.index(g) for g in gen]]
+    got = f.preprocessor({"momenta": mom, "weight": w, "bkg": b})
+    ref = momenta_to_data(mom_gen, weight=w)
+    n = len(mom)
+    assert np.array_equal(np.asarray(got["mass"]).reshape(n, 24, 2), ref["mass"])
+    assert np.array_equal(np.asarray(got["q"]).reshape(n, 24, 3), ref["q"])
+    assert np.array_equal(np.asarray(got["angle"]), ref["angles"])
+    assert np.array_equal(got["weight"], np.asarray(w))
+    assert np.array_equal(got["frac"], ref["frac"])
+    assert np.array_equal(got["time"], ref["time"])
+
+
+def test_default_is_a_registered_alias_of_numpy():
+    """`None` resolves to the REGISTERED spec `"default"`, which the registry
+    maps to the reference stage — there is no `if spec == "default"` branch."""
+    from tabpwa.preprocess import _lookup
+
+    f = _fitter("tests/config_pwa_gen.yml")
+    assert f.preprocessor.name == "numpy"
+    assert "default" in preprocessors_for_model("pwa_gen")
+    for model in (None, "pwa", "flavour_tag_mix"):
+        assert _lookup(model, "default") is _lookup(model, "numpy")
+    stage = create_preprocessor({"name": "default"}, model=f.model)
+    assert type(stage) is type(f.preprocessor)
+
+
+def test_the_legacy_stage_refuses_a_non_4pi_tree():
+    """`legacy` is the 4π fixed-order routine and nothing else: a TD config
+    with a different structure is refused at CONSTRUCTION (the old
+    `_legacy_td_structure` guard now lives in the stage, which is the only
+    place that needs it)."""
+    import yaml
+
+    cfg = yaml.safe_load(open("tests/config_amp.yml"))
+    cfg["data"].pop("identical_particles", None)
+    from tabpwa.amp_model import build_amplitude_model
+    model = build_amplitude_model(cfg)
+    with pytest.raises(ValueError, match="4pi structure"):
+        create_preprocessor("legacy", model=model)
+    # ... and the default stage still works for that tree
+    assert create_preprocessor(None, model=model).name == "numpy"
+
+
+def test_an_explicit_none_column_uses_the_default():
+    """`frac=None` is the old builder's "not given"; it must fill the default
+    (0.5), not build a one-element NaN column."""
+    f = _fitter("tests/config_angle.yml")
+    mom, w, b = _sample(f)
+    rows = f.preprocessor({"momenta": mom, "weight": w, "bkg": b,
+                           "frac": None, "time": None})
+    assert rows["frac"].shape == (len(mom),)
+    assert np.all(rows["frac"] == 0.5) and np.all(rows["time"] == 0.0)
+    # the compatibility entry takes the same path
+    d = f.model.build_event_data(mom, frac=None, time=None)
+    assert np.all(d["frac"] == 0.5) and np.all(d["time"] == 0.0)
+
+
+def test_the_legacy_stage_refuses_a_tree_the_routine_cannot_serve():
+    """The routine emits a FIXED 24 rows (8 blocks × 3 topologies); a 4π tree
+    with another block count would be silently sliced by the backend."""
+    import yaml
+
+    from tabpwa.amp_model import build_amplitude_model
+
+    cfg = yaml.safe_load(open("tests/config_amp.yml"))
+    cfg["data"].pop("cp_particles", None)          # 4 blocks × 3 → 12 rows
+    model = build_amplitude_model(cfg)
+    with pytest.raises(ValueError, match="24"):
+        create_preprocessor("legacy", model=model)
+    assert create_preprocessor(None, model=model).name == "numpy"

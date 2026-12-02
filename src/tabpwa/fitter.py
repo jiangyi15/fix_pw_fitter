@@ -166,13 +166,13 @@ class Fitter:
         self.backend = create_backend(spec, self.kernel_config,
                                       model=self.model.name)
 
-        # Event-row builder (momenta -> kernel arrays).  The model owns the
-        # LAYOUT; this is the seam that lets a compiled implementation replace
-        # the numpy one.  Precedence: the kwarg > `data.preprocessor`.
+        # Event-row builder (momenta -> kernel arrays).  A STAGE implements the
+        # layout from the decay tree; this is the seam that lets a compiled
+        # implementation replace the numpy one.  Precedence: the kwarg >
+        # `data.preprocessor` > "default".
         from tabpwa.preprocess import create_preprocessor
         self.preprocessor = create_preprocessor(
             preprocessor, model=self.model,
-            kernel_config=self.kernel_config,
             config_spec=(self.config.dic.get("data") or {}).get("preprocessor"))
 
         # ck_map (list of param name tuples, one per partial wave).
@@ -600,11 +600,10 @@ class Fitter:
         perm = [list(order).index(f) for f in self.model.finals]
         momenta = momenta[:, perm]
 
-        # The preprocessor builds the arrays for this model's layout:
-        # PWA -> generic tree fill with identical/CP block expansion;
-        # flavour_tag_mix -> the legacy 24-row layout with frac/time.  The
-        # `numpy` one delegates to the model, so this is the seam a compiled
-        # implementation replaces (see tabpwa.preprocess).
+        # The preprocessor builds the arrays from the decay tree (the generic
+        # tree fill with identical/CP block expansion, plus the model's
+        # declared frac/time columns).  `numpy` is the reference stage and
+        # `kernel` the compiled one; see tabpwa.preprocess.
         return self.preprocessor({"momenta": momenta, "weight": weight,
                                   "bkg": bg})
 

@@ -784,21 +784,35 @@ absent — so the bundled interpreter is the one untested part.
 ### The preprocessor seam (`tabpwa/preprocess.py`)
 
 The momentum → kernel-row stage is a REGISTERED component, selected like a
-backend: `Fitter(preprocessor=…)` > `data.preprocessor` > `"numpy"`, where a
-spec is a name, `{"name": …, **kwargs}`, or a LIST — a **pipeline**.  `numpy`
-(tag `reference`) delegates to `model.build_event_data`, so the model still owns
-the LAYOUT (the TD 24-row fill, the pwa/pwa_gen tree fill) and the seam cannot
-drift from the implementation it wraps.  A list is a PIPELINE and nothing more:
+backend: `Fitter(preprocessor=…)` > `data.preprocessor` > `"default"` (a
+REGISTERED alias of the reference stage, not a string special-case: an absent
+spec resolves to it, and it maps to `numpy`), where a spec is a name,
+`{"name": …, **kwargs}`, or a LIST — a **pipeline**.  Each
+stage is an IMPLEMENTATION of the rows and is built from the DECAY TREE plus the
+model's COLUMN DECLARATIONS — never from the model and never from a kernel
+config (the angle layout and the per-topology phi-sum column are tree facts, so
+`KinematicsPlan.build` and the `numpy` fill both derive them).  `numpy` (tag
+`reference`) is the generic tree fill, `kernel` its compiled sibling and `legacy`
+(TD only, and it refuses a tree that is not the 4pi shape) the fixed-order
+24-row `momenta_to_data` fill — three STAGES, each chosen by the spec, none of
+them branching on a model or a structure;
+`model.build_event_data` is a COMPATIBILITY shim that delegates to the `numpy`
+stage — every consumer (the loader, both toy engines, `scripts/mass_bin_*` and
+the `benchmarks/` converters) asks `Fitter.preprocessor`, and a new call site
+that reaches for the model is the back-channel this seam exists to close.  A
+list is a PIPELINE and nothing more:
 **one dict in, one dict out** — every stage is `data -> data`, so the pipeline is
 a reduce and **no stage declares a role**.  The input dict carries `momenta`
 `(n, n_finals, 4)` plus the per-event COLUMNS (`weight`, `bkg`, and any declared
 extra such as `time`); the output is exactly what a kernel's `load_data` takes.
 A stage that cannot accept what it is given fails on the CALL, not at
-construction; an unknown NAME still fails at construction with the registered
-list.
-`Preprocessor(model)` is enough — the kernel config is a pure
-function of the model and resolved once, lazily; build-time work belongs in
-`__init__` and `__call__` is the per-sample path only.  Call sites:
+construction — for a DATA dict; a stage whose TREE is outside its domain
+(`legacy` on a non-4pi tree) refuses at construction.  An unknown NAME still
+fails at construction with the registered list.
+A stage is built from the DECAY TREE (a model is the convenient form: it
+supplies the tree and the declared columns) — no kernel config, resolved
+eagerly or otherwise; build-time work belongs in `__init__` and `__call__` is
+the per-sample path only.  Call sites:
 `load_momenta_conf`, `generate_phsp`, `toy_pwa` (accept–reject and the background
 loop) and `toy_generator` (the TD engine) — all of them used to call
 `model.build_event_data`/`momenta_to_data` directly, so a registered
@@ -810,39 +824,33 @@ p4_directly` (an amplitude-MODEL alias) is gone, and `config_angle.yml`'s
 pipeline rather than "first entry wins".  Fixture `tests/test_preprocessor.py`.
 
 **The compiled row kernel is the `kernel` registration** (`cpu/kernels_cpu_kin.c`
-+ `cpu/_kin.py`), for `pwa`, `pwa_gen` and — as a SEPARATE class under the same
-name, `TDKernelPreprocessor` — `flavour_tag_mix`: `KinematicsPlan.build(model)`
-turns the model into INDICES (leaf order, node children, subtree members, block
-permutations, angle columns) and the C kernel evaluates `mass`/`q`/`angle` for a
-batch — the mass/q from the tree, the angles by the same triad/boost walk as
-`decay_angles_vectorized` — with OpenMP over events.  The numpy preprocessor
-stays the REFERENCE: gated at `rtol=atol=1e-12` on the fixture shapes, plus a
++ `cpu/_kin.py`), for `pwa`, `pwa_gen` and `flavour_tag_mix`:
+`KinematicsPlan.build(tree)` turns the DECAY TREE into INDICES (leaf order, node
+children, subtree members, block permutations, angle columns, the per-topology
+phi-sum column) and the C kernel evaluates `mass`/`q`/`angle` for a batch — the
+mass/q from the tree, the angles by the same triad/boost walk as
+`decay_angles_vectorized` — with OpenMP over events.  `KinematicsPlan.build` reads
+NO kernel config: `canonical_variables`/`phi_mix_for_chain` are tree facts.
+The numpy stage is the REFERENCE: gated as a per-quantity MAX diff (mass/q at
+1e-14, angles `< 1e-9` at the fp64 flow floor) on the fixture shapes, plus a
 FIVE-final config (three levels, `n_res=2`), the pwa five-final path and a
-`J=1/2` final.  It refuses only what the numpy fill would SHAPE differently: the
-ALIGNMENT case — spinful finals shared by MORE THAN ONE ACTIVE topology
-(`kinematics.needs_alignment_columns`, the same predicate as
-`pwa_event_data_tree`'s `need_align`).  The base class branches on no model and
-no structure; `TDKernelPreprocessor` (registered as `kernel` for the TD model)
-only adds the model's DECLARED per-event columns (`extra_columns`, i.e.
-`frac`/`time`) as a pass-through — a column the model declares nothing about is
-refused by name, so a declared extra is never dropped silently; a MISSING one
-is filled with the model's own default (`extra_defaults`, the TD `frac` 0.5 /
-`time` 0.0), so a `momenta`-only file loads and the key set is the model
-builder's.  The TD 4π geometry needs no branch: its tree-layout rows coincide
-with the legacy 24-row fill (measured mass/q at 1e-14, angles circular
-1.6e-13 on a 30-event sample, the same `(n,48)/(n,72)/(n,24,3)` shapes), and a
-genuinely different layout would be its own preprocessor.
-`FlavourTagMix.build_event_data` now reorders its input from `finals` order
-(the contract every `build_event_data` shares, and what the loader passes) into
-`data.dat_order` before the legacy fill — the 4π momenta route silently read the
-columns in the wrong order whenever `dat_order != finals` — and its legacy
-branch defaults the `bkg` SHAPE to ones like the tree branch and the toy (only
-`momenta_to_data`'s own `bkg_raw` keeps zeros).  The TD toy engine
-(`toy_generator`, the one caller that did NOT go through the loader) applies the
-same `dat_order -> finals` mapping before handing its momenta to the
-preprocessor: without it the rows it built described the column-swapped momenta,
-which the `momenta_to_data(ev["momenta"])` gate in `tests/test_gen_toy.py` now
-pins.
+`J=1/2` final.  It refuses only what the numpy fill would
+SHAPE differently: the ALIGNMENT case — spinful finals shared by MORE THAN ONE
+ACTIVE topology (`kinematics.needs_alignment_columns`, the same predicate as
+`pwa_event_data_tree`'s `need_align`).  The class branches on no model and no
+structure: the model's DECLARED per-event columns (`extra_columns`, i.e.
+`frac`/`time`) arrive as CONSTRUCTOR arguments, pass through, and a missing one
+is filled with its declared default (`extra_defaults`, the TD `frac` 0.5 /
+`time` 0.0) — a column the model declares nothing about is refused by name, so
+a declared extra is never dropped silently and a `momenta`-only file loads.
+The TD 4π geometry needs no branch: its tree-layout rows coincide with the
+legacy 24-row fill (measured mass/q at 1e-14, angles at the fp64 flow floor, the
+same `(n,48)/(n,72)/(n,24,3)` shapes).  `momenta_to_data` is now only that
+function's own conversion; the model no longer routes to it, so the old
+`dat_order`→`finals` order defect cannot recur there.  The TD toy engine
+(`toy_generator`) applies that mapping itself before handing its momenta to the
+preprocessor, which `tests/test_gen_toy.py` pins against
+`momenta_to_data(ev["momenta"])`.
 Measured on the five-final
 config at 5·10⁵ events, same process, min-of-5: numpy 0.55 Mev/s (it is
 single-threaded); kernel **6.5× per core** (3.55 Mev/s at `OMP_NUM_THREADS=1`)
@@ -1641,26 +1649,22 @@ pure-PWA meta keys on top of the base config; `FlavourTagMix` (the
 **time-dependent / TD** model) keeps the base.  `Fitter` keeps the model as `fitter.model` and reads its
 policy/kernel config through it.
 
-### Event data (model-driven)
+### Event data (tree-driven)
 
 `Fitter.load_momenta_conf` only reads the file, reorders columns by
-`data.dat_order`, and delegates to `model.build_event_data(momenta, kc)`:
-
-- **PWA** (default): `build_tree_event_data(cfg, kc, chains_by_topo, momenta)`
-  — a generic tree fill with **identical-particle / CP block expansion**
-  (`n_blocks = n_perm · n_cp` blocks; each block reorders the final columns,
-  and a CP block additionally reverses the 3-momentum `p → −p` **in the CM
-  frame**).  `n_blocks == 1` is the plain single-block fill.
-- **`flavour_tag_mix` (TD)**: `momenta_to_data` — the time-dependent 24-row
-  layout that also emits the `frac`/`time` mixing inputs.  The override is
-  structure-routed: the legacy 24-row fill runs only for the 4π structure
-  (four pion finals in two identical pairs); any other declared structure
-  (e.g. K*K̄* — no identical particles, CP blocks only) takes the generic
-  tree walk with `frac`/`time` (defaults 0.5/0.0, overridable) appended —
-  the fill and the kernel config share the tree's row enumeration by
-  construction (`n_angle_total = max(angle_index)+1`), so the TD kernel's
-  config-driven contract (`reshape` + slice to `n_mass` /
-  `n_angle_total·n_angle_comp`) is met for any declared topology.
+`data.dat_order`, and hands the momenta to `Fitter.preprocessor`.  The `numpy`
+stage fills from the DECAY TREE for EVERY model and EVERY structure —
+`build_tree_event_data(tree, None, chains_by_topo, momenta)` (the kc-free
+branch: it derives `variables`/`phi_mix` itself) — a generic tree fill with
+**identical-particle / CP block expansion** (`n_blocks = n_perm · n_cp`
+blocks; each block reorders the final columns, and a CP block additionally
+reverses the 3-momentum `p → −p` **in the CM frame**).  The TD model is not a
+special case: it adds only its DECLARED `frac`/`time` columns (defaults
+0.5/0.0), and `momenta_to_data` survives as that routine's own public
+conversion, not as a model route.  The fill and the kernel config share the
+tree's row enumeration (`n_angle_total = max(angle_index)+1`), so the TD
+kernel's config-driven contract (`reshape` + slice to `n_mass` /
+`n_angle_total·n_angle_comp`) holds for any declared topology.
 
 **The canonical angle basis is TOPOLOGY-AWARE**, by ONE flag.
 `helicity_angle.canonical_variables(nv, top_j0)` is the LAYOUT and is

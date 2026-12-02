@@ -252,7 +252,7 @@ class AmplitudeModel(BaseModel):
         declares them here so a builder call can be completed::
 
             extra = model.mixing_inputs(n, rng)
-            rows  = model.build_event_data(momenta, kc, **extra)
+            rows  = fitter.preprocessor({"momenta": momenta, **extra})
 
         MEASURED/defined for ``flavour_tag_mix``: ``frac`` ∈ {0, 1} and
         ``time ~ U(0, time_max)``; every other model returns ``{}`` (its rows need
@@ -275,34 +275,22 @@ class AmplitudeModel(BaseModel):
         """
         return None
 
-    def build_event_data(self, momenta, kernel_config, *, weight=None,
-                         bkg=None):
-        """Build kernel-ready event arrays for this model.
+    def build_event_data(self, momenta, kernel_config=None, *, weight=None,
+                         bkg=None, **columns):
+        """COMPATIBILITY entry: the ``numpy`` preprocessor builds the rows.
 
-        Default (PWA-style): generic tree fill with the identical-particle /
-        CP block expansion.  Models whose kernel consumes time/mixing
-        override this (see :class:`FlavourTagMix`).
+        NOT the implementation — :class:`tabpwa.preprocess.NumpyPreprocessor`
+        is, from the decay tree.  This delegates to it so an existing caller
+        keeps working; ``kernel_config`` is accepted and ignored (the layout is
+        derived from the tree).  A new call site should ask
+        :attr:`Fitter.preprocessor` instead.
         """
-        from tabpwa.pwa_build import build_tree_event_data
+        from tabpwa.preprocess import create_preprocessor
 
-        chains_by_topo = {}
-        for _, chain in self.full_decay.get_partial_waves():
-            chains_by_topo[self.topo_index[chain.topo_id()]] = chain
-        # `J` may be a HALF-INTEGER written as a string ("1/2"), which
-        # `float()` cannot read: a spin-1/2 FINAL (a muon, a nucleon)
-        # is a legitimate daughter, so parse through the same
-        # `to_spin` the LS enumeration uses.
-        from tabpwa.helicity_angle import to_spin
-        spinful = [nm for nm in self.finals
-                   if to_spin(self.dic["particle"][nm].get("J", 0)) != 0]
-        out = build_tree_event_data(self, kernel_config, chains_by_topo,
-                                    momenta, spinful_names=spinful)
-        n = momenta.shape[0]
-        out["weight"] = (np.ones(n) if weight is None
-                         else np.asarray(weight, dtype=float))
-        if bkg is not None:
-            out["bkg"] = np.asarray(bkg, dtype=np.float64).ravel()
-        return out
+        chunk = columns.pop("chunk", None)
+        stage = create_preprocessor("numpy", model=self)
+        return stage.rows(momenta, weight=weight, bkg=bkg, chunk=chunk,
+                          **columns)
 
     def build_params_transform(self) -> BuildKernelParams:
         """Resolved ↔ kernel parameter transform for this model.
@@ -1184,8 +1172,8 @@ class FlavourTagMix(AmplitudeModel):
 
         It builds its own 4π phase space, so there is no reusable P ceiling and no
         ``top_p`` knob; both are refused rather than silently dropped.  The
-        signal+background combiner handles it too, via
-        :meth:`build_event_data` + :meth:`mixing_inputs`.
+        signal+background combiner handles it too, via the preprocessor +
+        :meth:`mixing_inputs`.
         """
         def generate(fitter, n_events, *, seed=None, x0=None, top_p=None,
                      maxp=None, **kw):
@@ -1205,102 +1193,3 @@ class FlavourTagMix(AmplitudeModel):
                 tried=n_flat, acceptance=n_acc / max(1, n_flat),
                 truth=np.asarray(x0, float))
         return generate
-
-    def build_event_data(self, momenta, kernel_config, *, weight=None,
-                         bkg=None, frac=None, time=None, chunk=None):
-        """TD event-data fill, tree-general.
-
-        Two paths:
-
-        * **legacy 4π structure** (four pion finals in two identical
-          pairs — the structure :func:`momenta_to_data` implements):
-          the production 24-row fill, unchanged.
-        * **any other declared structure** (e.g. K*K̄*: no identical
-          particles, CP blocks only): the generic tree walk — the same
-          per-chain fill the PWA path uses, with the block/topology
-          enumeration taken from the decay tree, so the fill and the
-          kernel config share one convention by construction.  Rows =
-          ``n_blocks × n_topos`` from the declared tree.
-
-        ``frac``/``time`` are per-event mixing inputs; ``None`` fills the
-        legacy defaults (0.5 / 0.0).  ``chunk`` bounds the tree-fill
-        memory (rows per pass; ``None`` = library default).
-        """
-        from tabpwa.pwa_build import build_tree_event_data
-
-        n = momenta.shape[0]
-        if self._legacy_td_structure():
-            from tabpwa.momenta_to_data import momenta_to_data
-
-            w = np.ones(n) if weight is None else np.asarray(weight,
-                                                            dtype=float)
-            # `momenta` arrives in `self.finals` order — the contract every
-            # `build_event_data` shares (the loader reorders the file by
-            # `data.dat_order` into it, and the tree branch below reads it the
-            # same way) — while `momenta_to_data` documents the FILE's order.
-            # Without this the 4pi legacy path silently read the columns in the
-            # wrong order whenever `dat_order != finals`.
-            order = ((self.dic.get("data") or {}).get("dat_order")
-                     or list(self.finals))
-            if list(order) != list(self.finals):
-                perm = [list(self.finals).index(nm) for nm in order]
-                momenta = np.asarray(momenta, dtype=float)[:, perm]
-            # frac/time are per-event INPUTS of this model, and their DEFAULTS
-            # have one source (`extra_defaults`), so the tree branch, this one
-            # and the `kernel` preprocessor cannot drift apart
-            _defaults = self.extra_defaults()
-            d = momenta_to_data(
-                momenta, weight=w,
-                frac=(np.full(n, _defaults["frac"]) if frac is None else frac),
-                time=(np.full(n, _defaults["time"]) if time is None else time))
-            return {
-                "mass": d["mass"].reshape(n, -1),
-                "q": d["q"].reshape(n, -1),
-                "angle": d["angles"],
-                "frac": d["frac"],
-                "time": d["time"],
-                # the family default for the background SHAPE is ONES (the
-                # tree branch and the toy both use it); `momenta_to_data` keeps
-                # its own `bkg_raw` zero default as that function's contract
-                "bkg": (np.ones(n) if bkg is None
-                        else np.asarray(bkg, dtype=np.float64).ravel()),
-                "weight": np.asarray(d["weight"], dtype=float),
-            }
-
-        # tree-general branch: same walk the PWA path uses
-        chains_by_topo = {}
-        for _, chain in self.full_decay.get_partial_waves():
-            chains_by_topo[self.topo_index[chain.topo_id()]] = chain
-        # `J` may be a HALF-INTEGER written as a string ("1/2"), which
-        # `float()` cannot read: a spin-1/2 FINAL (a muon, a nucleon)
-        # is a legitimate daughter, so parse through the same
-        # `to_spin` the LS enumeration uses.
-        from tabpwa.helicity_angle import to_spin
-        spinful = [nm for nm in self.finals
-                   if to_spin(self.dic["particle"][nm].get("J", 0)) != 0]
-        out = build_tree_event_data(self, kernel_config, chains_by_topo,
-                                    momenta, spinful_names=spinful,
-                                    chunk=chunk)
-        out["weight"] = (np.ones(n) if weight is None
-                         else np.asarray(weight, dtype=float))
-        if bkg is not None:
-            out["bkg"] = np.asarray(bkg, dtype=np.float64).ravel()
-        _defaults = self.extra_defaults()
-        out["frac"] = (np.full(n, _defaults["frac"]) if frac is None
-                       else np.asarray(frac, dtype=float).ravel())
-        out["time"] = (np.full(n, _defaults["time"]) if time is None
-                       else np.asarray(time, dtype=float).ravel())
-        return out
-
-    def _legacy_td_structure(self):
-        """True for the 4π structure momenta_to_data implements: four
-        pion finals in two identical-particle pairs."""
-        tree = self.decay_tree
-        if len(self.finals) != 4 or len(tree.identical_groups) != 2:
-            return False
-        if any(len(g) != 2 for g in tree.identical_groups):
-            return False
-        from tabpwa.phasespace_b4pi import M_PION
-        return all(
-            abs(float(self.dic["particle"][nm]["mass"]) - M_PION) <= 1e-3
-            for nm in self.finals)

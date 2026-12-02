@@ -165,10 +165,13 @@ class TestReference:
         assert np.max(np.abs(oa[:, :, 2] - ra[:, :, 2])) < 1e-6
 
 
-def test_flavour_tag_event_data_routes_by_structure():
-    """4π structure → the legacy 24-row fill (bit-equal to
-    momenta_to_data); a no-identical-particles structure (K*K̄*-like:
-    CP blocks only) → the generic tree fill with frac/time."""
+def test_flavour_tag_fills_the_4pi_layout_by_the_tree():
+    """The TD fill is the GENERIC tree walk for EVERY structure.
+
+    There is no 4π rule left: the tree rows coincide with the legacy 24-row
+    ``momenta_to_data`` (mass/q at 1e-14, angles at the fp64 flow floor), and a
+    no-identical-particles structure (K*K̄*-like: CP blocks only) goes through
+    the same fill."""
     import copy
 
     import yaml
@@ -183,12 +186,12 @@ def test_flavour_tag_event_data_routes_by_structure():
     # contract, shared with the tree fill); map the generator's order onto it
     gen = ["pip1", "pim1", "pip2", "pim2"]
     perm = [gen.index(nm) for nm in m.finals]
-    d = m.build_event_data(mom[:, perm], m.build_kernel_config())
+    d = m.build_event_data(mom[:, perm])
     ref = momenta_to_data(mom)
-    assert m._legacy_td_structure() is True
-    assert np.array_equal(d["mass"].reshape(300, 24, 2), ref["mass"])
-    assert np.array_equal(d["q"].reshape(300, 24, 3), ref["q"])
-    assert np.array_equal(d["angle"], ref["angles"])
+    assert np.allclose(d["mass"].reshape(300, 24, 2), ref["mass"], atol=1e-12)
+    assert np.allclose(d["q"].reshape(300, 24, 3), ref["q"], atol=1e-12)
+    dd = np.abs(np.asarray(d["angle"]) - ref["angles"]) % (2 * np.pi)
+    assert np.minimum(dd, 2 * np.pi - dd).max() < 1e-9
     assert np.array_equal(d["frac"], ref["frac"])
     assert np.array_equal(d["time"], ref["time"])
 
@@ -196,9 +199,8 @@ def test_flavour_tag_event_data_routes_by_structure():
     cfg = yaml.safe_load(open("tests/config_amp.yml"))
     cfg["data"].pop("identical_particles", None)
     m2 = build_amplitude_model(cfg)
-    assert m2._legacy_td_structure() is False
     kc2 = m2.build_kernel_config()
-    d2 = m2.build_event_data(mom[:, perm], kc2)
+    d2 = m2.build_event_data(mom[:, perm])
     # the data-row count the kernel derives from the config: the fill
     # and the config agree by construction (same tree enumeration)
     n_rows = int(np.max(kc2["angle_index"])) + 1
@@ -207,11 +209,11 @@ def test_flavour_tag_event_data_routes_by_structure():
     assert np.allclose(d2["frac"], 0.5) and np.allclose(d2["time"], 0.0)
 
     # frac/time overrides + chunk equivalence (NaN-aware)
-    d3 = m2.build_event_data(mom[:, perm], kc2,
-                             frac=np.linspace(0, 1, 300), time=np.ones(300))
+    d3 = m2.build_event_data(mom[:, perm], frac=np.linspace(0, 1, 300),
+                             time=np.ones(300))
     assert np.allclose(d3["frac"], np.linspace(0, 1, 300))
     assert np.allclose(d3["time"], 1.0)
-    d4 = m2.build_event_data(mom[:, perm], kc2, chunk=100)
+    d4 = m2.build_event_data(mom[:, perm], chunk=100)
     for k in d2:
         a, b = d4[k], d2[k]
         ok = np.array_equal(a, b, equal_nan=True) if a.dtype.kind == "f" \

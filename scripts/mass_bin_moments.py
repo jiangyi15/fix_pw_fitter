@@ -40,7 +40,6 @@ def _load_event_data(f, path, n_comp, weight_path=None):
     ``.npy`` of shape ``(N, n_finals, 4)`` reordered by ``dat_order``
     and converted on the fly.  ``path=None`` uses the config's ``data``.
     """
-    kc = f.kernel_config
     if path is None:
         out = f.load_dataset("data")
         if out is None:
@@ -57,7 +56,9 @@ def _load_event_data(f, path, n_comp, weight_path=None):
         weight = np.load(weight_path)
     else:
         weight = np.ones(momenta.shape[0])
-    return f.model.build_event_data(momenta, kc, weight=weight)
+    # the SEAM, not the model: the config's preprocessor is the row builder
+    # (`numpy` by default; a compiled one when selected)
+    return f.preprocessor({"momenta": momenta, "weight": weight})
 
 
 def _wave_names(f, n):

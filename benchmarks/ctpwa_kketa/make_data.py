@@ -9,9 +9,9 @@ Two steps, both framework code — no hand-written kinematics:
    `jpsi -> (K+ K-) + eta`, sampled with the exact three-body density and
    boosted up the chain (the inverse of `decay_angles_from_momenta`).  Its
    four-vectors are **(E, px, py, pz)**, which is what the loaders below read.
-2. `model.build_event_data(momenta, kc)` — the same conversion
-   `Fitter.load_momenta_conf` uses, so `mass` / `q` / `angle` are guaranteed
-   to be laid out the way the kernels index them.
+2. `fitter.preprocessor({"momenta": momenta})` — the same conversion
+   `Fitter.load_momenta_conf` uses (the `numpy` stage fills from the decay tree),
+   so `mass` / `q` / `angle` are laid out the way the kernels index them.
 
 The phase space is flat (unit weights), which is what a *timing* sample needs;
 `Fitter.generate_toy` (the accept-reject engine `toy_pwa_generate`) would be the
@@ -51,7 +51,6 @@ def main():
     amp = str(RawConfig(a.config).dic.get("amp_model", "pwa"))
     ref = "numpy_flat" if amp in ("pwa_gen", "pwa_basis") else "numpy_pwa"
     f = Fitter(a.config, backend=ref)
-    kc = f.kernel_config
     model = f.model
     chain = model.full_decay.chains[0]
 
@@ -62,10 +61,10 @@ def main():
             m = min(a.batch, n - k)
             chunks.append(generate_pwa_phsp(model, chain, m, seed=seed + k))
         mom = np.concatenate(chunks)
-        ev = model.build_event_data(mom, kc)
+        ev = f.preprocessor({"momenta": mom})
         ev = {k: np.asarray(v) for k, v in ev.items()}
         ev["weight"] = np.ones(len(mom))
-        # `build_event_data` already emits `bkg` (ones).  The loader does NOT
+        # the row builder already emits `bkg` (ones).  The loader does NOT
         # read that key -- `Fitter.load_npz` wants `bkg_raw` and otherwise
         # defaults to ones -- and a background-free sample cannot carry
         # `bkg_raw = 0` either (the likelihood needs N_b > 0 at its first
