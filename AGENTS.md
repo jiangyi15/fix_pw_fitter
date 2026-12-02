@@ -2068,6 +2068,14 @@ The rule is: the sampler for a PEAK or a SERIES (a benchmark's resident memory),
 `nvidia-smi -lms 100 … & kill %1` — leaves an orphan sampler behind whenever the
 run dies.
 
+## Long-running commands
+
+Start a long test/benchmark with the agent's BACKGROUND execution mode, never
+with `nohup`, a detached `&`, or `setsid`.  A detached process is invisible to
+the harness: its exit status and completion are not reported, it can outlive
+the session, and checking it forces polling.  The background mode keeps the
+log, the exit status and a completion notice, and a timeout stops it.
+
 ## Testing
 
 Test data is **self-contained under `tests/`**: the test configs
