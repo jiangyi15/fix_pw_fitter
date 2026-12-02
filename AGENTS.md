@@ -85,73 +85,52 @@ data flow, toy samples, the monitor — lives in `docs/` (see `docs/README.md`).
 A rule that matters stays short enough to find; the measurements keep their
 owner.
 
-## Backend Selection
 
-The family catalog and its flags; the measured notes, kernel history and
-per-flag caveats are in [`docs/backends.md`](docs/backends.md).
+## Architecture
 
-| Family | Flags | What it is |
-|---|---|---|
-| Gram norm | `integrated`, `integrated_pwa`, `integrated_pwa_gen` | norm from a pre-built Gram + a base backend |
-| TD v2/v3 | `cuda_v3*`, `cuda_v2*`, `cuda*`, `cuda32_*`, `cuda_mixed_v3`, `cpu_v3`, `cpu64_v3` | historical TD kernels; v3 Catmull-Rom is the default |
-| v4 PWA | `cuda_v4_pwa`, `_cache`, `_s0b`, `_s0c`, `_s0d`, `_1bw`, `_1bws`, `_s0` | projection-sum PWA (`n_proj`) |
-| v5 PWA | `cuda_v5_pwa`, `_s0`, `_s0c*`, `_s0d`, `_s0e`, `_s0cw` | v4 plus the grouped log-sum |
-| flat GPU | `cuda_flat_pwa_gen`, `_gen2`, `_gen_1bw`, `_gen_s0c`, `_gen_s0e*`, `_gen_s0f`, `_gen_s0g`, `_ampcache*`, `_fslot` | the flat `pwa_gen` kernels |
-| flat CPU | `cpu_flat_pwa_gen`, `_cached`, `_cached2` | the flat config in C + OpenMP |
-| references | `numpy`, `numpy_pwa`, `numpy_flat`, `onnx_cpu`, `onnx_cuda` | f64 references |
-| delegates | `auto`, `shard`, `streaming`, `mpi`, `mpi_service` | wrap or transport another backend |
-
-- the allowed set is `backends_for_model(model.name)`; `"default"` is
-  registered per model, and `auto` resolves AVAILABILITY only (each model's
-  class owns its rule).
-- capability TAGS (`reference`, `delegate`, `n_res1`, `fp32_cache`,
-  `coeff_pinned`, `fixed_coeff`, `external`, `probe`) are declared at
-  registration and are what tests and `auto` select by — never guessed from a
-  name.
-- the platform families (`tabpwa.cuda`, `tabpwa.cpu`) are OPTIONAL imports;
-  `load_family` registers what is installed, and core still runs on the NumPy
-  references.
-- a working kernel is IMMUTABLE (see Kernel policy): a variant is a case-1
-  copy with its own source/`.so`/module name, then a relink to replace.
-
-## MPI and remote compute
-
-- `mpi` turns N co-located ranks into one backend, one contiguous slice each,
-  reduced by `allreduce`; `local` must be a LEAF and every rank must call
-  `compute` the same number of times.  Generation is SINGLE-PROCESS: generate
-  once, then `set_phsp`/`set_data`.
-- `mpi_service` runs the program once and holds the MPI job in a subprocess
-  (`n_procs` required; the parent imports no `mpi4py`).
-- `remote` is a DRAFT STANDARD with no implementation.
-
-`docs/mpi_backend_design.md` / `docs/mpi_backend.md`,
-`docs/mpi_service_design.md` / `docs/mpi_service.md`, `docs/slurm.md`,
-`docs/remote_protocol_design.md`.
-
-## Forward-mode duals
-
-`tabpwa.fwd` carries a value plus a dense gradient over the fit's fixed `x`
-space (`Fwd`, `@dual`, `Fitter.fwd_of`, `sum_stream`): linear accumulation,
-not general autodiff.  [`docs/fwd.md`](docs/fwd.md).
-
-## Building
-
-```bash
-python -m tabpwa.cuda.build --list      # stale/current per source
-python -m tabpwa.cuda.build pwa_gen     # build a subset
-python -m tabpwa.cpu.build              # CPU kernels
+```
+Fitter (orchestrator) — owns constraints + numpy data (_data_np, _phsp_np)
+  │  set_data / set_phsp → backend.load_data() → handle
+  │  get_nll(x) → build_params → _compute_norm_batched → get_nll_raw → _flat_gradient
+  ├── Backend — interface, batching, norm pre-computation (Gram or full pass)
+  └── Kernel  — raw math; no constraints, no norm
 ```
 
-Kernels auto-build on first use; `TABPWA_BUILD_DIR` moves the output.  The
-build key, arch/compiler selection, packaging, the split wheels and the
-AppImage contract: [`docs/build.md`](docs/build.md).
+- `Fitter` is the only layer holding numpy arrays.  `load_data` returns a
+  PER-LOAD handle, never the context: the data and phase-space handles both
+  stay alive for the whole fit.
+- `get_nll_raw` computes the norm through the backend and hands it to the data
+  NLL; gradients chain through `BuildKernelParams.backward`.
+- a fresh `Fitter` whose config declares `data`/`phsp` loads the missing
+  dataset lazily on the first `get_nll`/`plot`; `autoload=False` opts out.
+- event data, the tree fill, `compute()`, the CK layout and sizing:
+  [`docs/architecture.md`](docs/architecture.md).
 
-## The preprocessor seam
+## Backend selection
 
-`Fitter(preprocessor=…)` > `data.preprocessor` > `"default"`.  A spec is a
-name, `{name: …}` or a PIPELINE of `data -> data` stages (`numpy` reference,
-`kernel`, `legacy`); a stage is built from the DECAY TREE, never from the model
-or a kernel config.  [`docs/preprocess.md`](docs/preprocess.md).
+- a backend is registered per amplitude-model NAME; `Fitter` asks
+  `backends_for_model(model.name)` and resolves that model's `"default"`.
+- capability TAGS are DECLARED at registration and are what tests and `auto`
+  select by — never guessed from a name (the vocabulary is a fact of the code,
+  not a rule: see `docs/backends.md`).
+- the platform families (`tabpwa.cuda`, `tabpwa.cpu`) are OPTIONAL imports;
+  core still runs on the NumPy references.
+- `auto` is a real per-model backend; each model's class owns its rule
+  (availability only — no memory or sample-size guess at build time).
+- a working kernel is IMMUTABLE (see Kernel policy).
+- the catalog, flags and measured notes: [`docs/backends.md`](docs/backends.md).
+
+## Amplitude models
+
+`amp_model` (top level, or legacy `data.amp_model`) selects a registered
+`AmplitudeModel` — `pwa` (default) or `flavour_tag_mix` (TD) — via
+`build_amplitude_model`; add one with `@register_amplitude_model("name")`.
+Physics lives on the model; `Fitter` is the composition root and asks the
+model for policy and kernel config (no model-specific knowledge in the
+Fitter).  Object roles, plugins and the model options:
+[`docs/amplitude_models.md`](docs/amplitude_models.md); joint fits:
+[`docs/joint_fit.md`](docs/joint_fit.md); the dispersive base is a design
+([`docs/dispersive_design.md`](docs/dispersive_design.md), not implemented).
 
 ## Class policy
 
@@ -256,148 +235,17 @@ BUILDS OR REGISTERS — these two included — is also pinned by digest in
 `tests/test_kernel_pins.py` (`cuda/*.cu` + `cpu/*.c`; the repo-root
 `archive/` copies are neither built nor registered).
 
-## Amplitude models
 
-`amp_model` in the config (top-level, or legacy `data.amp_model`) selects an
-`AmplitudeModel` (`tabpwa/amp_model.py`) via `build_amplitude_model(source)`,
-where *source* is a file path, a config dict, or a `RawConfig`.  Registered
-models: `pwa` (default) and `flavour_tag_mix` — the **time-dependent (TD)**
-mixing model (aliases `flour_tag_mix`, `p4_directly`); add your own with
-`@register_amplitude_model("name")`.
+## Subsystem documents
 
-Object roles:
-- **`RawConfig`** (`tabpwa/config_loader.py`) — the raw YAML input only:
-  `dic`, `_config_path`, `backend_spec` (`load_config`).  No derived physics.
-- **`Config(path)`** — a thin **legacy alias** → `build_amplitude_model(path)`
-  (returns the model).  Prefer `build_amplitude_model(...)` / `RawConfig`.
-- **`BaseModel`** (`tabpwa/base_model.py`) — the interpreted physics: decay
-  tree, index/tables, the predefined base kernel config
-  (`build_base_kernel_config()`; `build_all_index()` is a compatibility
-  shim).  Constructible without a model: `BaseModel(config_or_dict)`.
-- **`AmplitudeModel(BaseModel)`** — physics + model policy (`name`, scalar
-  policy, `params_transform_cls`, the `build_kernel_config` seam, and
-  `build_event_data`); it derives its own physics from the raw config.
-- **`Fitter`** — composition root: builds the model (`self.model`) from a
-  `RawConfig` (`self.config`) and reads policy/kc through the model.
-
-`build_params_transform()` → `BuildKernelParams` (`tabpwa/kernel_params.py`):
-`pwa` = ck/m0/g0 only, `flavour_tag_mix` adds the six time/mixing scalars.
-
-Backends register a **single name per decorator**, scoped by amplitude-model
-**name** (a string): `@register_backend("integrated_pwa", model="pwa")`
-(`model=None` = universal, e.g. `shard`).  Stack decorators for aliases and
-per-model defaults — e.g. `cuda_v4_pwa` is also registered as `"default"` for
-`pwa`.  The model knows nothing about backends: `Fitter` asks
-`backends_for_model(model.name)` for the allowed set and
-`create_backend(..., model=model.name)` resolves `"default"` per model.
-
-## Plugins (`plugin:` in the config)
-
-A plugin is a Python MODULE whose import registers what a config names — a
-backend, an amplitude model, a particle model.  The config declares them at the
-top level::
-
-    plugin:
-      - tabpwa_mpi        # would register `mpi` / `mpi_service`
-      - my_lab.models     # registers @register_model / @register_amplitude_model
-
-`Fitter.__init__` imports every entry (also accepted as `plugins:`, and as a
-bare string) immediately after `RawConfig` — BEFORE `build_amplitude_model` and
-before `resolve_backend_spec` — so the registrations are visible to both the
-model builder and the backend resolver, and the calling script needs no
-`import`.  There is no entry-point discovery and none is needed: an explicit
-import is the mechanism.  `tabpwa.plugins.load_plugins(spec, where=…)` is the
-same function for a caller that builds a `BaseModel` directly.  The import is
-idempotent (`sys.modules`); a failure raises `ImportError` naming the plugin and
-the config.  A config is trusted input: importing a plugin executes code,
-exactly as a Python entry point would.
-
-
-## Model detail
-
-The model-specific material — joint fits and stacked plots, the polarised PWA,
-the basis (`pwa_gen`) family and `resolution_size`, the cubic-spline numerator,
-barriers/build defaults and the `fl_*` arrays — is in
-[`docs/amplitude_models.md`](docs/amplitude_models.md) and
-[`docs/joint_fit.md`](docs/joint_fit.md); the dispersive base is a design
-([`docs/dispersive_design.md`](docs/dispersive_design.md), not implemented).
-
-## Parameter transforms
-
-`tabpwa/param/` is a LEAF (stdlib + numpy; `sympy` lazily) and holds the
-transform pipeline, the sine bound maps and the `boundary_report` wall rule,
-priors, `CKProduct` and the `ConstraintManager`.  Bound shapes, the two
-curvature frames and `hess_inv_bounded`:
-[`docs/parameter_transforms.md`](docs/parameter_transforms.md).
-
-## Three-Layer Architecture
-
-```
-Fitter (orchestrator) — owns constraints + numpy data (_data_np, _phsp_np)
-  │  set_data / set_phsp → backend.load_data() → handle
-  │  get_nll(x) → build_params → _compute_norm_batched → get_nll_raw → _flat_gradient
-  ├── Backend — interface, batching, norm pre-computation (Gram or full pass)
-  └── Kernel  — raw math; no constraints, no norm
-```
-
-- `Fitter` is the only layer holding numpy arrays.  `load_data` returns a
-  PER-LOAD handle, never the context: the data and phase-space handles both
-  stay alive for the whole fit.
-- `get_nll_raw` computes the norm through the backend and hands it to the data
-  NLL (`Q = data NLL + dQ/dnorm · norm`); gradients chain through
-  `BuildKernelParams.backward`.
-- a fresh `Fitter` whose config declares `data`/`phsp` loads the missing
-  dataset lazily on the first `get_nll`/`plot`; `autoload=False` opts out.
-
-The tree-driven event data, the block expansion, `compute()`/`return_p`, the CK
-layout and the per-parameter sizing rules:
-[`docs/architecture.md`](docs/architecture.md).  Toy samples:
-[`docs/toy.md`](docs/toy.md).  The likelihood layer is a design, not built:
-[`docs/likelihood_layer.md`](docs/likelihood_layer.md).
-
-## Key Gotchas
-
-1. **g0/m0 sizing**: Params use unique size (`max(index)+1`), not the expanded `len(index)`. The kernel scatters via `np.take()`. ONNX backend reduces automatically; benchmarks must pass correct sizes.
-
-2. **`LinearTransform`** (formerly `ScaleTransform`): `d[name] = factor * d[name] + bias`.  `ScaleTransform` is an alias.  `set_scale()` accepts `{name: factor}` or `{name: (factor, bias)}`.
-
-3. **`get_defaults()`** on particle models returns only parameters that need defaults (the ones the fitter optimises directly).  `OneModel.get_defaults()` returns `{}` (mass/width fixed by transform).  CK matrix returns `{name_mass}` only — width and ck are transform inputs, their defaults come from the model config internally.
-
-4. **`save_params()`** accepts either a `fit_result` object or a **flat `x` vector** directly:
-   ```python
-   fitter.save_params(x_flat, "checkpoint.json")  # no result object needed
-   ```
-   Missing hess_inv → errors dict is empty.
-
-5. **Interrupt checkpoint**: Ctrl+C during `fit()` saves the last BFGS iterate to `checkpoint.json` via `fitter._last_xk` (stored by `get_nll()`). Resume with `--init checkpoint.json`.
-
-6. **`get_decay_ck_indices(decay_pairs, wave_idx=)`: `wave_idx` picks a specific LS combination (0=S-wave, 1=D-wave, etc.) within each matching chain.  `_get()` helper in scripts uses OR semantics (each pair resolved independently, then unioned).
-
-7. **`fmt_meas(v, e, pct=False)`** in `tabpwa.utils`: error-threshold decimal formatting.  `e=0 → no ±.  Thresholds: <0.355 → 2dp, <0.950 → 1dp, else 0dp (after 3‑sig‑fig rounding).`
-
-8. **Constraint file format**: JSON with `fixed`, `same`, `scale`, `bounds`.  `scale` values can be `float` or `[factor, bias]`.
-
-9. **Fit restart**: `--init results.json` or `--init checkpoint.json` reconstructs x from saved values. `--save-init [path]` writes the starting vector in the same format (default `<config>_init.json` next to the config; loop mode writes `<config>_init{run}.json`), so a random start can be replayed exactly.
-
-10. **Wirtinger gradients**: ∂Q/∂ck[i] (complex), `backprop_grad` distributes to slot names.  For real params: `dQ/dx = 2·Re(∂Q/∂z · ∂z/∂x)`.
-
-11. **`g0` is not the direct nominal width**: the fitted `g0` parameter is the width at the reference defined by the resonance mass FIXED in the config's particle table (the mass used to build the running-width `gamma_table`/`fl_table`).  It is NOT tied to the `m0` fit parameter — when `m0` is fitted away from that fixed reference mass, the physical Breit–Wigner width changes through the running-width term `g0·γ(m)`.  So treat fitted `g0` values as “width at the config reference mass”, not the width at the fitted mass.
-
-12. **`Config` vs `RawConfig`**: `Config(path)` is a legacy alias for `build_amplitude_model(path)` (it returns the model).  The raw input object is `RawConfig` (`dic` / `_config_path` / `backend_spec`); `Fitter.config` is a `RawConfig` and `Fitter.model` is the `AmplitudeModel`.  Physics/kc members (`full_decay`, `build_kernel_config()`, `m0_phys_name`, …) live on `BaseModel`/`AmplitudeModel`, not on `RawConfig`.
-
-13. **Barrier metadata lives on `BaseModel`, not the kernel config**: the kernel config carries only what the kernels index — `fl_table` / `fl_type` / `fl_q_index` / `fl_order` / `fl_min` / `fl_delta`.  The barrier *forms* (`L` / radius / type / params) are `BaseModel.fl_forms` (a list of `BarrierFactor`); `fl_type` indexes it.  Consumers (`lineshape_common.b_barrier_factor`, `scripts/calc_3pi_lineshape.py`) read `f.model.fl_forms`.  The two `fl` indices are independent: `fl_type[fl_idx]` selects the function (table row), `fl_q_index[fl_idx]` selects the input momentum slot, and `fl_order` maps each (wave, vertex) to the dedup pair.
-
-14. **Build-time defaults via `build_defaults`**: `n_interp`, `d`, `barrier` are read from the `tabpwa.build_defaults` module (a `contextvars` scope), not the config — so configs stay physics-only.  A config's top-level `defaults:` is loaded as a *temporary* context while that model is built (`BaseModel._default_context`).
-
-15. **`load_data` must return a per-load handle, never the context**: `Fitter.set_phsp` loads phase space and `set_data` loads data, and **both handles stay alive for the whole fit** (`_compute_norm_batched` integrates over the phase-space one while `get_nll_raw` evaluates the data one).  A kernel whose `cuda_load_data_*` returns its own context (or whose wrapper keeps one mutable `self._handle` and frees it at the top of `load_data`) makes the two the same object, so the second load silently overwrites the first and the norm is integrated over the **data** — while every kernel-level test still passes, because those call `backend.compute` with an explicit handle.  The established kernels `calloc` a `DataHandle2` per load; `tests/test_fitter_norm_handles.py` pins the contract through the `Fitter` (`norm` through the fitter must equal a fresh instance's phase-space integral, and the two handle identities must differ).
-
-
-## System monitor
-
-`create_monitor(what=("gpu_used", "hwm"), interval=0.05)` samples in a
-SUBPROCESS (no CUDA context, no GIL contention); `mon.free_bytes()` is the
-point probe a leak gate uses.  Fields, phases and the close/reaper contract:
-[`docs/monitor.md`](docs/monitor.md).
+- MPI / remote: [`docs/mpi_backend.md`](docs/mpi_backend.md),
+  [`docs/mpi_service.md`](docs/mpi_service.md),
+  [`docs/remote_protocol_design.md`](docs/remote_protocol_design.md).
+- forward-mode duals: [`docs/fwd.md`](docs/fwd.md).
+- building / packaging: [`docs/build.md`](docs/build.md).
+- the preprocessor seam: [`docs/preprocess.md`](docs/preprocess.md).
+- parameter transforms: [`docs/parameter_transforms.md`](docs/parameter_transforms.md).
+- system monitor: [`docs/monitor.md`](docs/monitor.md).
 
 ## Long-running commands
 

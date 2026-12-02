@@ -1,9 +1,66 @@
 # Amplitude models — implementation
 
-Model-specific detail: polarised PWA, the basis (`pwa_gen`) family,
-`resolution_size`, the spline numerator, barriers and build defaults.
+Config/model objects and plugins, the polarised PWA, the basis (`pwa_gen`)
+family and `resolution_size`, the spline numerator, barriers and build
+defaults.
 
-### Polarised PWA (`amp_model: polarised_pwa`)
+## Config and model objects
+
+`amp_model` in the config (top-level, or legacy `data.amp_model`) selects an
+`AmplitudeModel` (`tabpwa/amp_model.py`) via `build_amplitude_model(source)`,
+where *source* is a file path, a config dict, or a `RawConfig`.  Registered
+models: `pwa` (default) and `flavour_tag_mix` — the **time-dependent (TD)**
+mixing model (aliases `flour_tag_mix`, `p4_directly`); add your own with
+`@register_amplitude_model("name")`.
+
+Object roles:
+- **`RawConfig`** (`tabpwa/config_loader.py`) — the raw YAML input only:
+  `dic`, `_config_path`, `backend_spec` (`load_config`).  No derived physics.
+- **`Config(path)`** — a thin **legacy alias** → `build_amplitude_model(path)`
+  (returns the model).  Prefer `build_amplitude_model(...)` / `RawConfig`.
+- **`BaseModel`** (`tabpwa/base_model.py`) — the interpreted physics: decay
+  tree, index/tables, the predefined base kernel config
+  (`build_base_kernel_config()`; `build_all_index()` is a compatibility
+  shim).  Constructible without a model: `BaseModel(config_or_dict)`.
+- **`AmplitudeModel(BaseModel)`** — physics + model policy (`name`, scalar
+  policy, `params_transform_cls`, the `build_kernel_config` seam, and
+  `build_event_data`); it derives its own physics from the raw config.
+- **`Fitter`** — composition root: builds the model (`self.model`) from a
+  `RawConfig` (`self.config`) and reads policy/kc through the model.
+
+`build_params_transform()` → `BuildKernelParams` (`tabpwa/kernel_params.py`):
+`pwa` = ck/m0/g0 only, `flavour_tag_mix` adds the six time/mixing scalars.
+
+Backends register a **single name per decorator**, scoped by amplitude-model
+**name** (a string): `@register_backend("integrated_pwa", model="pwa")`
+(`model=None` = universal, e.g. `shard`).  Stack decorators for aliases and
+per-model defaults — e.g. `cuda_v4_pwa` is also registered as `"default"` for
+`pwa`.  The model knows nothing about backends: `Fitter` asks
+`backends_for_model(model.name)` for the allowed set and
+`create_backend(..., model=model.name)` resolves `"default"` per model.
+
+## Plugins (`plugin:` in the config)
+
+A plugin is a Python MODULE whose import registers what a config names — a
+backend, an amplitude model, a particle model.  The config declares them at the
+top level::
+
+    plugin:
+      - tabpwa_mpi        # would register `mpi` / `mpi_service`
+      - my_lab.models     # registers @register_model / @register_amplitude_model
+
+`Fitter.__init__` imports every entry (also accepted as `plugins:`, and as a
+bare string) immediately after `RawConfig` — BEFORE `build_amplitude_model` and
+before `resolve_backend_spec` — so the registrations are visible to both the
+model builder and the backend resolver, and the calling script needs no
+`import`.  There is no entry-point discovery and none is needed: an explicit
+import is the mechanism.  `tabpwa.plugins.load_plugins(spec, where=…)` is the
+same function for a caller that builds a `BaseModel` directly.  The import is
+idempotent (`sys.modules`); a failure raises `ImportError` naming the plugin and
+the config.  A config is trusted input: importing a plugin executes code,
+exactly as a Python entry point would.
+
+## Polarised PWA (`amp_model: polarised_pwa`)
 
 Projection-sum PWA with a fitted spin-density matrix.  The intensity
 couples the top's helicity projections through
