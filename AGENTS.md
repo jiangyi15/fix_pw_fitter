@@ -1631,6 +1631,34 @@ symmetry declarations (`n_perm` / `n_cp` / `n_blocks` + `block_orders()`).
 only, so a three-element entry is a 2-of-3 SPECTATOR shape (by design in
 `config_pwa_gen_mb`/`_mb2`/`_cidx_2f` and `config_skip`/`_one`), never a
 three-body angular amplitude.
+
+**`ls_selector: qr`** — the per-decay kwarg (`A: [B, C, {ls_selector: qr}]`,
+i.e. the same flat entry the other decay kwargs use) keeps only an INDEPENDENT
+`(l, s)` basis: `decay_tree.ls_selector_qr` builds the LS → helicity matrix
+`M[(l,s),(λb,λc)] = sqrt((2l+1)/(2Ja+1))·⟨Jb λb; Jc −λc|s δ⟩·⟨l 0; s δ|Ja δ⟩`
+(the pre-factor of `g_ls`), and keeps the QR's pivot columns — the first
+nonzero of each row of R, TFPWA's `ls_selector_qr` — in the original ascending
+order.  Its RANK is the number of independent helicity
+amplitudes, so a redundant LS pair is a FLAT direction in `g_ls` — a
+parameter the data cannot measure.  It matters when a daughter's helicities are
+RESTRICTED (a photon is transverse: `spins: [-1, 1]`), where two LS waves can
+map onto the same helicity amplitude (measured: `J=0 → 1(±1) + 2` has two LS
+waves and one amplitude, so the selector keeps one).  A daughter's `spins`
+narrows the row set only for a LEAF daughter (the amplitude honours it there,
+not for an internal one).  With the full `−J…J` helicities the LS basis is
+already independent and nothing is dropped — EXCEPT a coupling forbidden
+outright (an all-zero matrix, e.g. an integer core with an all-half-integer
+`s`), where the selector returns an empty list and the model refuses the decay
+instead of carrying a dead parameter.  Only `qr` is accepted; the list is
+cached per `Decay` (`p_break`/`ls_selector` are construction-time kwargs, and
+a built `Decay` is never mutated), and a decay without the kwarg is unchanged.
+
+Two consequences worth stating: the kept waves are RENUMBERED as a subsequence
+(`g_ls_0…n−1`), so a constraint file that names `…_g_ls_2` binds a different
+physical wave under the selector; and `BasisModel.default_L` is the lowest `l`
+of `get_ls_list()`, so a selector that drops a lowest-`l` zero column also
+moves a particle model's default barrier `L` (the kept list is the physical
+one).
 `BaseModel` holds the interpreted physics (DecayTree + index/tables + base
 kernel config).  Layer direction is `config_loader -> base_model ->
 decay_tree`, plus `amp_model -> base_model`; `base_model` is a leaf w.r.t.

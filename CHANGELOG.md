@@ -19,6 +19,22 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Added
 
+- `ls_selector: qr` — a per-decay kwarg (`A: [B, C, {ls_selector: qr}]`) that
+  keeps only an INDEPENDENT LS basis.  `decay_tree.ls_selector_qr` builds the
+  LS → helicity matrix (the `g_ls` pre-factor) and keeps the pivot columns of
+  its QR (the first nonzero of each row of R, TFPWA's selection), in the
+  original order; the rank is the number of independent helicity amplitudes, so a redundant `(l, s)` pair (a flat `g_ls`
+  direction) is dropped.  It matters for RESTRICTED daughter helicities (a
+  transverse photon, `spins: [-1, 1]`): measured `J=0 → 1(±1) + 2` has two LS
+  waves and one helicity amplitude.  With the full `−J…J` set the basis is
+  already independent and nothing is dropped (except a coupling forbidden
+  outright, which becomes an empty list and is refused); only `qr` is accepted,
+  the list is cached per `Decay` (both are construction-time kwargs), and a
+  decay without the kwarg is unchanged.  The kept waves are renumbered as a subsequence, so a
+  constraint file naming `…_g_ls_2` binds a different physical wave, and
+  `BasisModel.default_L` follows the kept list.  Fixture
+  `tests/test_ls_selector.py`.
+
 - `preprocessor: kernel` — a compiled CPU row kernel
   (`cpu/kernels_cpu_kin.c`, plan-driven and index-only: leaf order, node
   children, subtree members, block permutations, angle columns) that evaluates

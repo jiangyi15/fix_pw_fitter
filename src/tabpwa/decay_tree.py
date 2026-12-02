@@ -19,6 +19,7 @@ __all__ = [
     "Particle", "Decay", "DecayChain", "DecayGroup",
     "DecayTree", "build_decay_struct", "get_decay_chains",
     "build_decay_chains", "get_topo_index", "replace_chain",
+    "ls_selector_qr",
 ]
 
 
@@ -61,7 +62,18 @@ class Decay:
         ORBITAL ``l`` is an integer in ``[ceil|ja-s|, floor(ja+s)]``.  For
         integer spins every bound is integral and the list is exactly the old
         ``range(int|ja-s|, int(ja+s)+1)``.
+
+        ``ls_selector: qr`` (the decay kwarg, i.e. the dict inside the decay
+        entry) keeps only an INDEPENDENT LS basis — see
+        :func:`ls_selector_qr` — which removes the ``g_ls`` directions that are
+        flat in the helicity amplitudes.
         """
+        # `p_break` and `ls_selector` are CONSTRUCTION-time kwargs (`Decay` is
+        # built from the config and never mutated), so one cache per object is
+        # enough; a selected list costs a small QR to build.
+        cached = getattr(self, "_ls_list_cache", None)
+        if cached is not None:
+            return cached
         from tabpwa.helicity_angle import to_spin
 
         ja = to_spin(self.core.J)
@@ -84,6 +96,15 @@ class Decay:
                 # these tuples and a shipped config's metadata must not move
                 ls_list.append((l, int(s) if s.denominator == 1 else s))
             s += 1
+        selector = getattr(self, "ls_selector", None)
+        if selector is not None:
+            name = str(selector).strip().lower()
+            if name != "qr":
+                raise ValueError(
+                    f"ls_selector {selector!r}: only 'qr' is supported (the "
+                    "QR pivot columns of the LS -> helicity matrix)")
+            ls_list = ls_selector_qr(self, ls_list)
+        self._ls_list_cache = ls_list
         return ls_list
 
     def get_ls_names(self):
@@ -95,6 +116,79 @@ class Decay:
 
     def __str__(self):
         return f"{self.core}->" + "+".join([str(i) for i in self.outs])
+
+
+def ls_selector_qr(decay, ls_list):
+    """An INDEPENDENT ``(l, s)`` basis for *decay* (TFPWA's ``ls_selector: qr``).
+
+    The LS -> helicity matrix is
+
+        M[(l,s),(λb,λc)] = sqrt((2l+1)/(2Ja+1))
+                           * <Jb λb; Jc -λc | s δ> * <l 0; s δ | Ja δ>,
+
+    ``δ = λb - λc`` (the pre-factor of ``g_ls`` in the amplitude).  Its RANK is
+    the number of independent helicity amplitudes, so an LS pair beyond it is a
+    FLAT direction in ``g_ls`` — a fit parameter that cannot be measured.  The
+    QR's pivot columns (the first nonzero of each row of R, TFPWA's selection)
+    are such a basis; they are returned in the ORIGINAL (ascending) LS order,
+    so the kept ``g_ls_i`` names are a stable subsequence.
+
+    The helicity list is the daughters' combinations with ``|λb-λc| <= Ja``
+    (one of ``±(λb,λc)`` unless ``p_break``), exactly the set the amplitude
+    sums over.  A daughter's ``spins`` (an EXTERNAL-state declaration) narrows
+    it only for a LEAF daughter, matching the amplitude; an all-zero matrix (a
+    coupling forbidden outright) returns an EMPTY list, so the decay is refused
+    instead of carrying a dead parameter.
+    """
+    import math
+
+    import numpy as np
+
+    from tabpwa.helicity_angle import cg, helicity_values, to_spin
+
+    ja = to_spin(decay.core.J)
+    jb = to_spin(decay.outs[0].J)
+    jc = to_spin(decay.outs[1].J)
+
+    def _spins(p):
+        # `spins` is an EXTERNAL-state declaration: the amplitude honours it for
+        # a LEAF daughter (and the top), not for an internal one, so the row set
+        # here must match that reachable space
+        return (getattr(p, "spins", None)
+                if not getattr(p, "_decays", None) else None)
+
+    hel = []
+    for lb in helicity_values(jb, _spins(decay.outs[0])):
+        for lc in helicity_values(jc, _spins(decay.outs[1])):
+            if abs(lb - lc) > ja:
+                continue
+            if not getattr(decay, "p_break", False) and (-lb, -lc) in hel:
+                continue
+            hel.append((lb, lc))
+    if not hel:
+        return []                      # a coupling forbidden outright
+    if not ls_list:
+        return []
+    m = np.zeros((len(hel), len(ls_list)), dtype=float)
+    for i, (lb, lc) in enumerate(hel):
+        delta = lb - lc
+        for j, (l, s) in enumerate(ls_list):
+            m[i, j] = (math.sqrt((2 * l + 1) / (2 * ja + 1))
+                       * cg(jb, lb, jc, -lc, s, delta)
+                       * cg(l, 0, s, delta, ja, delta))
+    # TFPWA's selection: the pivot column of each row of R (the first nonzero),
+    # i.e. the FIRST independent columns in the LS order.  A full-rank basis
+    # (the usual case) keeps every pair; only m < n (or a rank-deficient CG
+    # matrix, e.g. a photon's restricted helicities) drops the tail.
+    _q, r = np.linalg.qr(m)
+    scale = float(np.abs(r).max()) if r.size else 1.0
+    tol = max(m.shape) * np.finfo(float).eps * max(scale, 1.0)
+    keep = []
+    for i in range(r.shape[0]):
+        nz = np.flatnonzero(np.abs(r[i]) > tol)
+        if nz.size:
+            keep.append(int(nz[0]))
+    return [ls_list[i] for i in sorted(set(keep))]
 
 
 class DecayChain:
