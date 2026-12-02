@@ -14,12 +14,19 @@ import itertools
 import math
 
 from .particle_model import build_particle
+from .param import Transform
 
 __all__ = [
     "Particle", "Decay", "DecayChain", "DecayGroup",
     "DecayTree", "build_decay_struct", "get_decay_chains",
     "build_decay_chains", "get_topo_index", "replace_chain",
-    "ls_selector_qr",
+    "ls_selector_qr", "helicity_rows", "cg_matrix",
+    "DecayModel", "LSDecayModel", "ALL_DECAY_MODELS",
+    "register_decay_model", "build_decay_model",
+    "ALL_LS_SELECTORS", "register_ls_selector", "apply_ls_selector",
+    "ALL_COUPLING_BASES", "register_coupling_basis",
+    "coupling_basis_of", "build_coupling_transform",
+    "DecayHelicityTransform",
 ]
 
 
@@ -41,6 +48,16 @@ class Particle:
                 return  # already registered
         self._decays.append(decay)
 
+    @property
+    def external_spins(self):
+        """``spins`` only for a FINAL-STATE particle; ``None`` for a resonance.
+
+        ``spins`` is an external-state declaration, so it must not narrow an
+        internal daughter's helicity sum; the particle decides whether it is
+        one (it owns ``_decays``).
+        """
+        return None if self._decays else getattr(self, "spins", None)
+
     def __str__(self):
         return self.name
 
@@ -49,9 +66,179 @@ class Decay:
     def __init__(self, core, outs, **kwargs):
         self.core = core
         self.outs = outs
-        core.add_decay(self)
+        self._model = None            # a registered DecayModel, built eagerly by
+        core.add_decay(self)          # `build_decay_chains` (lazy otherwise)
         for k, v in kwargs.items():
             setattr(self, k, v)
+
+    def get_model(self):
+        """The registered :class:`DecayModel` of this vertex."""
+        if self._model is None:
+            self._model = build_decay_model(self)
+        return self._model
+
+    def get_ls_list(self):
+        """The partial waves — the decay model's list (default: ``ls``).
+
+        See :class:`LSDecayModel.get_ls_list` for the parity/``p_break``/
+        ``ls_selector`` rules.
+        """
+        return self.get_model().get_ls_list()
+
+    def get_ls_names(self):
+        return self.get_model().get_ls_names()
+
+    def __str__(self):
+        return f"{self.core}->" + "+".join([str(i) for i in self.outs])
+
+
+
+# ── decay models (the vertex's behaviour, like a particle model) ───────
+ALL_DECAY_MODELS = {}
+
+
+class DecayModel:
+    """A registered model for ONE decay vertex (design: docs/decay_model_design.md).
+
+    The model owns the vertex's BEHAVIOUR — which partial waves exist, their
+    names, the barrier it delegates to, and (optionally) the coupling
+    transform — while the :class:`Decay` object stays a value.  The default
+    ``ls`` (the LS partial-wave enumeration) reproduces the historical
+    ``Decay.get_ls_list``; the COUPLING basis is a separate, declared choice
+    (``coupling:``), not part of the model's identity.
+    """
+
+    name = "ls"
+
+    def __init__(self, decay):
+        self.decay = decay
+
+    # -- the basis ------------------------------------------------------
+    def get_ls_list(self):
+        raise NotImplementedError
+
+    def get_ls_names(self):
+        """The coupling BASE names (one per LS combination)."""
+        prefix = str(self.decay).replace("+", ".")
+        return [f"{prefix}_g_ls_{i}" for i in range(len(self.get_ls_list()))]
+
+    # -- the barrier: DELEGATE to the separate barrier model ------------
+    def barrier(self, L):
+        from tabpwa.bw_form_factor import decay_barrier
+        return decay_barrier(self.decay, L)
+
+    # -- the coupling parameterization (optional, MODEL-AGNOSTIC) ------
+    def make_coupling_transform(self):
+        """None, or the Transform of the coupling basis the DECAY declares.
+
+        The model does not choose a basis: the decay entry says which one
+        (``coupling: <name>``, looked up in the coupling-basis registry), and
+        this implementation builds it.  A model that cannot express a declared
+        basis is refused by the registry, not silently ignored.
+        """
+        return build_coupling_transform(self.decay)
+
+    def __repr__(self):
+        return f"<{type(self).__name__} {self.decay}>"
+
+
+def register_decay_model(name):
+    """Decorator: register a :class:`DecayModel` subclass under *name*."""
+    def _f(cls):
+        if not issubclass(cls, DecayModel):
+            raise TypeError(
+                f"decay model {cls.__name__} must subclass DecayModel")
+        ALL_DECAY_MODELS[str(name).strip().lower()] = cls
+        return cls
+    return _f
+
+
+# ── LS selectors (a declared reduction of the partial-wave list) ───────
+ALL_LS_SELECTORS = {}
+
+
+def register_ls_selector(name):
+    """Decorator: register ``(decay, ls_list) -> ls_list`` as an LS selector."""
+    def _f(fn):
+        ALL_LS_SELECTORS[str(name).strip().lower()] = fn
+        return fn
+    return _f
+
+
+def apply_ls_selector(decay, ls_list):
+    """Apply the selector the DECAY entry declares (``ls_selector: <name>``).
+
+    No declaration returns the list unchanged; an unknown name raises with the
+    registered list, so a typo is not silently ignored.  The model calls this
+    unconditionally — it names no selector itself.
+    """
+    spec = getattr(decay, "ls_selector", None)
+    if spec is None:
+        return ls_list
+    name = str(spec).strip().lower()
+    fn = ALL_LS_SELECTORS.get(name)
+    if fn is None:
+        raise ValueError(
+            f"ls_selector {spec!r}: registered {sorted(ALL_LS_SELECTORS)}")
+    return fn(decay, ls_list)
+
+
+# ── coupling bases (a re-parameterization of a vertex's couplings) ─────
+ALL_COUPLING_BASES = {}
+
+
+def register_coupling_basis(name):
+    """Decorator: register a ``decay -> Transform`` factory as a coupling basis."""
+    def _f(factory):
+        ALL_COUPLING_BASES[str(name).strip().lower()] = factory
+        return factory
+    return _f
+
+
+def coupling_basis_of(decay):
+    """The coupling basis the DECAY entry declares, or ``None``.
+
+    One spelling is chosen by the entry: ``coupling: <name>`` (a registry
+    name).  ``helicity_params: true`` is the historical alias of
+    ``coupling: helicity``, kept so a shipped config is unchanged; it is a
+    CONFIG spelling, not a model's decision.
+    """
+    spec = getattr(decay, "coupling", None)
+    if spec is None and getattr(decay, "helicity_params", False):
+        spec = "helicity"
+    if isinstance(spec, dict):
+        spec = spec.get("name", spec.get("basis"))
+    if spec is None or spec is False:
+        return None
+    return str(spec).strip().lower()
+
+
+def build_coupling_transform(decay, name=None):
+    """Build the declared coupling basis of *decay* (``None`` = the plain one).
+
+    Unknown names fail with the registered list, so a typo is not a silently
+    ignored opt-in.
+    """
+    if name is None:
+        name = coupling_basis_of(decay)
+    if name is None:
+        return None
+    factory = ALL_COUPLING_BASES.get(str(name).strip().lower())
+    if factory is None:
+        raise ValueError(
+            f"coupling basis {name!r}: registered "
+            f"{sorted(ALL_COUPLING_BASES)}")
+    return factory(decay)
+
+
+@register_decay_model("ls")
+class LSDecayModel(DecayModel):
+    """The default: parity-filtered LS waves, ``p_break``, ``ls_selector``.
+
+    The name says what the model enumerates — LS partial waves — not which
+    coupling basis the decay later declares; ``g_ls`` is the plain one and
+    ``coupling: helicity`` rebases it to ``H``.
+    """
 
     def get_ls_list(self):
         """``[(l, s)]`` for this vertex — ``s`` may be half-integral.
@@ -63,10 +250,11 @@ class Decay:
         integer spins every bound is integral and the list is exactly the old
         ``range(int|ja-s|, int(ja+s)+1)``.
 
-        ``ls_selector: qr`` (the decay kwarg, i.e. the dict inside the decay
-        entry) keeps only an INDEPENDENT LS basis — see
-        :func:`ls_selector_qr` — which removes the ``g_ls`` directions that are
-        flat in the helicity amplitudes.
+        ``ls_selector: <name>`` (the decay kwarg, i.e. the dict inside the
+        decay entry) is applied through the selector registry — ``qr`` keeps
+        only an INDEPENDENT LS basis (see :func:`ls_selector_qr`), removing the
+        ``g_ls`` directions that are flat in the helicity amplitudes.  The
+        model resolves the DECLARED name and hard-codes no selector.
         """
         # `p_break` and `ls_selector` are CONSTRUCTION-time kwargs (`Decay` is
         # built from the config and never mutated), so one cache per object is
@@ -76,19 +264,19 @@ class Decay:
             return cached
         from tabpwa.helicity_angle import to_spin
 
-        ja = to_spin(self.core.J)
-        jb = to_spin(self.outs[0].J)
-        jc = to_spin(self.outs[1].J)
-        pa = getattr(self.core, "P", None)
-        pb = getattr(self.outs[0], "P", None)
-        pc = getattr(self.outs[1], "P", None)
+        ja = to_spin(self.decay.core.J)
+        jb = to_spin(self.decay.outs[0].J)
+        jc = to_spin(self.decay.outs[1].J)
+        pa = getattr(self.decay.core, "P", None)
+        pb = getattr(self.decay.outs[0], "P", None)
+        pc = getattr(self.decay.outs[1], "P", None)
         ls_list = []
         s = abs(jb - jc)
         while s <= jb + jc:
             lo = math.ceil(float(abs(ja - s)))
             hi = math.floor(float(ja + s))
             for l in range(lo, hi + 1):
-                if not getattr(self, "p_break", False):
+                if not getattr(self.decay, "p_break", False):
                     if (pa is not None and pb is not None and pc is not None):
                         if l % 2 == (1 if pa * pb * pc == 1 else 0):
                             continue
@@ -96,26 +284,81 @@ class Decay:
                 # these tuples and a shipped config's metadata must not move
                 ls_list.append((l, int(s) if s.denominator == 1 else s))
             s += 1
-        selector = getattr(self, "ls_selector", None)
-        if selector is not None:
-            name = str(selector).strip().lower()
-            if name != "qr":
-                raise ValueError(
-                    f"ls_selector {selector!r}: only 'qr' is supported (the "
-                    "QR pivot columns of the LS -> helicity matrix)")
-            ls_list = ls_selector_qr(self, ls_list)
+        ls_list = apply_ls_selector(self.decay, ls_list)
         self._ls_list_cache = ls_list
         return ls_list
 
-    def get_ls_names(self):
-        prefix = str(self).replace("+", ".")
-        ret = []
-        for i in range(len(self.get_ls_list())):
-            ret.append(f"{prefix}_g_ls_{i}")
-        return ret
 
-    def __str__(self):
-        return f"{self.core}->" + "+".join([str(i) for i in self.outs])
+
+# Legacy TFPWA decay-model annotations the shipped 4pi configs carry
+# (`model: gls_cpv_aabar`); this tree's vertex is the plain helicity one, so
+# they select it.  Kept as aliases so an existing config is unchanged.
+for _legacy_name in ("gls_cpv_aabar",):
+    ALL_DECAY_MODELS[str(_legacy_name).strip().lower()] = LSDecayModel
+
+
+def build_decay_model(decay, model=None):
+    """Build the registered decay model of *decay* (``model:`` kwarg, default
+    ``ls``).  Unknown names fail with the registered list."""
+    if model is None:
+        model = getattr(decay, "model", "ls")
+    name = str(model).strip().lower()
+    cls = ALL_DECAY_MODELS.get(name)
+    if cls is None:
+        raise ValueError(
+            f"decay model {name!r}: registered {sorted(ALL_DECAY_MODELS)}")
+    return cls(decay)
+
+
+# ── the LS -> helicity matrix (shared by the selector and the H basis) ──
+def helicity_rows(decay):
+    """The daughters' helicity combinations the amplitude sums over.
+
+    ``|λ1-λ2| <= Ja``; one of ``±(λ1,λ2)`` unless ``p_break``; a daughter's
+    ``spins`` (an EXTERNAL-state declaration) narrows it only for a LEAF,
+    matching the amplitude.
+    """
+    from tabpwa.helicity_angle import helicity_values, to_spin
+
+    ja = to_spin(decay.core.J)
+    jb = to_spin(decay.outs[0].J)
+    jc = to_spin(decay.outs[1].J)
+
+    hel = []
+    for lb in helicity_values(jb, decay.outs[0].external_spins):
+        for lc in helicity_values(jc, decay.outs[1].external_spins):
+            if abs(lb - lc) > ja:
+                continue
+            if not getattr(decay, "p_break", False) and (-lb, -lc) in hel:
+                continue
+            hel.append((lb, lc))
+    return hel
+
+
+def cg_matrix(decay, ls_list):
+    """``M[(l,s),(λ1,λ2)]`` — the ``g_ls`` pre-factor of the amplitude.
+
+    ``sqrt((2l+1)/(2Ja+1))·<J1 λ1; J2 -λ2|s δ>·<l 0; s δ|Ja δ>``, ``δ=λ1-λ2``;
+    ``vertex_amplitude / D^{Ja*}`` equals its entries.
+    """
+    import math
+
+    import numpy as np
+
+    from tabpwa.helicity_angle import cg, to_spin
+
+    ja = to_spin(decay.core.J)
+    jb = to_spin(decay.outs[0].J)
+    jc = to_spin(decay.outs[1].J)
+    hel = helicity_rows(decay)
+    m = np.zeros((len(hel), len(ls_list)), dtype=float)
+    for i, (lb, lc) in enumerate(hel):
+        delta = lb - lc
+        for j, (l, s) in enumerate(ls_list):
+            m[i, j] = (math.sqrt((2 * l + 1) / (2 * ja + 1))
+                       * cg(jb, lb, jc, -lc, s, delta)
+                       * cg(l, 0, s, delta, ja, delta))
+    return m
 
 
 def ls_selector_qr(decay, ls_list):
@@ -140,42 +383,13 @@ def ls_selector_qr(decay, ls_list):
     coupling forbidden outright) returns an EMPTY list, so the decay is refused
     instead of carrying a dead parameter.
     """
-    import math
-
     import numpy as np
 
-    from tabpwa.helicity_angle import cg, helicity_values, to_spin
-
-    ja = to_spin(decay.core.J)
-    jb = to_spin(decay.outs[0].J)
-    jc = to_spin(decay.outs[1].J)
-
-    def _spins(p):
-        # `spins` is an EXTERNAL-state declaration: the amplitude honours it for
-        # a LEAF daughter (and the top), not for an internal one, so the row set
-        # here must match that reachable space
-        return (getattr(p, "spins", None)
-                if not getattr(p, "_decays", None) else None)
-
-    hel = []
-    for lb in helicity_values(jb, _spins(decay.outs[0])):
-        for lc in helicity_values(jc, _spins(decay.outs[1])):
-            if abs(lb - lc) > ja:
-                continue
-            if not getattr(decay, "p_break", False) and (-lb, -lc) in hel:
-                continue
-            hel.append((lb, lc))
-    if not hel:
+    if not helicity_rows(decay):
         return []                      # a coupling forbidden outright
     if not ls_list:
         return []
-    m = np.zeros((len(hel), len(ls_list)), dtype=float)
-    for i, (lb, lc) in enumerate(hel):
-        delta = lb - lc
-        for j, (l, s) in enumerate(ls_list):
-            m[i, j] = (math.sqrt((2 * l + 1) / (2 * ja + 1))
-                       * cg(jb, lb, jc, -lc, s, delta)
-                       * cg(l, 0, s, delta, ja, delta))
+    m = cg_matrix(decay, ls_list)
     # TFPWA's selection: the pivot column of each row of R (the first nonzero),
     # i.e. the FIRST independent columns in the LS order.  A full-rank basis
     # (the usual case) keeps every pair; only m < n (or a rank-deficient CG
@@ -189,6 +403,125 @@ def ls_selector_qr(decay, ls_list):
         if nz.size:
             keep.append(int(nz[0]))
     return [ls_list[i] for i in sorted(set(keep))]
+
+
+
+class DecayHelicityTransform(Transform):
+    """The per-decay ``H_{λ1,λ2} -> g_ls`` couplers (design §3).
+
+    ``g = A⁻¹·H`` with ``A`` the LS -> helicity matrix on ``rank`` independent
+    ROWS.  The backward receives the g slots' POLAR cotangents
+    ``(∂Q/∂r, ∂Q/∂θ)`` and reconstructs ``w = e^{-iθ}(∂Q/∂r - i·∂Q/∂θ/r)``,
+    then applies ``A⁻ᵀ`` and hands the H slots their cotangents.  At
+    ``g = 0`` the pair carries only the radial component (``∂Q/∂θ ≡ 0``
+    there), so the quotient is set to 0 — the minimal-norm / radial-projection
+    CONVENTION, not the exact cotangent (design §3.2.1, open).
+    Requires ``len(ls) == rank`` — ``ls_selector: qr`` guarantees it when the
+    full list is redundant.
+    """
+
+    _has_inverse = False
+
+    def __init__(self, decay):
+        import numpy as np
+
+        from tabpwa.param import complex_tail
+
+        self.decay = decay
+        ls = list(decay.get_ls_list())
+        hel = helicity_rows(decay)
+        m = cg_matrix(decay, ls)
+        rank = int(np.linalg.matrix_rank(m)) if m.size else 0
+        if len(ls) != rank:
+            raise ValueError(
+                f"{decay}: the helicity coupling basis needs an independent LS "
+                f"basis ({len(ls)} waves, rank {rank}); set ls_selector: qr")
+        # independent ROWS: the same first-nonzero pivot rule as the selector
+        q, r = np.linalg.qr(m.T)
+        scale = float(np.abs(r).max()) if r.size else 1.0
+        tol = max(m.shape) * np.finfo(float).eps * max(scale, 1.0)
+        rows = []
+        for i in range(r.shape[0]):
+            nz = np.flatnonzero(np.abs(r[i]) > tol)
+            if nz.size:
+                rows.append(int(nz[0]))
+        rows = sorted(set(rows))
+        if len(rows) != len(ls):
+            raise ValueError(
+                f"{decay}: could not pick {len(ls)} independent helicity rows")
+        a = m[rows, :]
+        self.rows = rows
+        self.hel = [hel[i] for i in rows]
+        self.A = a
+        self.A_inv = np.linalg.inv(a)
+        self.A_T = np.linalg.inv(a).T
+        mag, phase = complex_tail()
+        self.tail = (mag, phase)
+        base = str(decay).replace("+", ".")
+        self.h_names = [f"{base}_H_{lb}_{lc}" for (lb, lc) in self.hel]
+        self.ls_names = list(decay.get_ls_names())
+        self.input_names = ([n + mag for n in self.h_names]
+                            + [n + phase for n in self.h_names])
+        self.output_names = ([n + mag for n in self.ls_names]
+                             + [n + phase for n in self.ls_names])
+        self._ls = ls
+
+    def _values(self, d, names):
+        import numpy as np
+        mag, phase = self.tail
+        return np.array([d[n + mag] * np.exp(1j * d.get(n + phase, 0.0))
+                         for n in names], dtype=complex)
+
+    def forward(self, d):
+        import numpy as np
+
+        g = self.A_inv @ self._values(d, self.h_names)
+        mag, phase = self.tail
+        out = {}
+        for n, z in zip(self.ls_names, g):
+            out[n + mag] = float(abs(z))
+            out[n + phase] = float(np.angle(z))
+        return out
+
+    def backward(self, grad_out, d_in=None):
+        import numpy as np
+
+        d_in = dict(d_in or {})
+        mag, phase = self.tail
+        # the g slots are polar, so recover  w = 2·dQ/dg  from the pair:
+        # w = e^{-iθ}·(dQ/dr - i·dQ/dθ/r).  At |g| = 0 `dQ/dθ` is identically 0
+        # (the chart's singularity), so the pair pins only the RADIAL component;
+        # the quotient is set to 0 there — the minimal-norm / radial-projection
+        # CONVENTION (the orthogonal part is unrecoverable from the pair, not a
+        # genuine limit).
+        g = self.A_inv @ self._values(d_in, self.h_names)
+        r = np.abs(g)
+        th = np.angle(g)
+        gr = np.array([grad_out.get(n + mag, 0.0) for n in self.ls_names])
+        gth = np.array([grad_out.get(n + phase, 0.0) for n in self.ls_names])
+        inv = np.divide(gth, r, out=np.zeros_like(r), where=r > 0)
+        w = np.exp(-1j * th) * (gr - 1j * inv)
+        wH = self.A_T @ w
+        rh = np.array([d_in.get(n + mag, 0.0) for n in self.h_names])
+        thh = np.array([d_in.get(n + phase, 0.0) for n in self.h_names])
+        H = rh * np.exp(1j * thh)
+        grh = np.real(wH * np.exp(1j * thh))
+        gthh = np.real(wH * 1j * H)
+        out = {}
+        for n, a, b in zip(self.h_names, grh, gthh):
+            out[n + mag] = float(a)
+            out[n + phase] = float(b)
+        return out
+
+    def to_dict(self):
+        return {"kind": "decay_helicity",
+                "decay": str(self.decay),
+                "ls": [(int(l), str(s)) for l, s in self._ls],
+                "rows": list(self.rows)}
+
+
+register_ls_selector("qr")(ls_selector_qr)
+register_coupling_basis("helicity")(DecayHelicityTransform)
 
 
 class DecayChain:
@@ -388,7 +721,9 @@ def build_decay_chains(lst, dic):
     for i in lst:
         tmp = []
         for j in i:
-            tmp.append(Decay(particles[j[0]], [particles[k] for k in j[1]], **j[2]))
+            d = Decay(particles[j[0]], [particles[k] for k in j[1]], **j[2])
+            d._model = build_decay_model(d)      # fail at build, not at fit
+            tmp.append(d)
         chain = DecayChain(tmp)
         ret.append(chain)
     return DecayGroup(ret)

@@ -19,6 +19,35 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Added
 
+- **Decay models** (`decay_tree.DecayModel`): a decay vertex gets a registered
+  model like a particle (`register_decay_model` / `build_decay_model`, selected
+  by the decay entry's `model:`, default `ls` — the LS partial-wave
+  enumeration).  `get_ls_list` /
+  `get_ls_names` delegate to it — the default reproduces the historical code bit
+  for bit — and the barrier is DELEGATED (`bw_form_factor.decay_barrier`, one
+  rule behind `BaseModel._barrier` and `DecayModel.barrier(L)`).  `gls_cpv_aabar`
+  is accepted as a legacy alias of `ls`.
+- **`coupling: <name>`** (a decay kwarg; `helicity_params: true` is the
+  historical alias of `coupling: helicity`): a DECLARED coupling basis,
+  resolved through `register_coupling_basis` / `build_coupling_transform`, so
+  no decay model chooses a basis itself.  `helicity` replaces the fitted `g_ls`
+  with the CG-space helicity couplings `H_{λ1,λ2}` (`DecayHelicityTransform`,
+  `g = A⁻¹H`; outputs = the decay's `g_ls` slots).  It requires
+  `len(ls) == rank` and refuses at construction otherwise, naming
+  `ls_selector: qr`; `CKProduct`, the kernel, the norm and the likelihood are
+  untouched, and `BuildKernelParams` is unchanged: the transform inverts the
+  `g` polar chart itself; at exactly `g = 0` `dQ/dθ = 0` and the pair pins only
+  the radial component, so the quotient is set to 0 (a minimal-norm /
+  radial-projection CONVENTION, not a computable limit; the exact value would
+  need the constraint-side one `CKProduct` would expose — open).  Opt-in per
+  decay; the default `pwa` and
+  `pwa_gen` lists both include `AmplitudeModel.decay_transforms()`.  The
+  constraint plugins are unchanged (they fix names; with `H` a fixed `g_ls` is
+  produced and the fix has no effect — pin an `H` slot for the gauge).
+  **CP blocks are refused** for the `H` basis in v1 (no `g_lsbar` producer).
+  Fixture
+  `tests/test_decay_model.py`.
+
 - `ls_selector: qr` — a per-decay kwarg (`A: [B, C, {ls_selector: qr}]`) that
   keeps only an INDEPENDENT LS basis.  `decay_tree.ls_selector_qr` builds the
   LS → helicity matrix (the `g_ls` pre-factor) and keeps the pivot columns of
@@ -28,9 +57,10 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   transverse photon, `spins: [-1, 1]`): measured `J=0 → 1(±1) + 2` has two LS
   waves and one helicity amplitude.  With the full `−J…J` set the basis is
   already independent and nothing is dropped (except a coupling forbidden
-  outright, which becomes an empty list and is refused); only `qr` is accepted,
-  the list is cached per `Decay` (both are construction-time kwargs), and a
-  decay without the kwarg is unchanged.  The kept waves are renumbered as a subsequence, so a
+  outright, which becomes an empty list and is refused); `qr` is the only
+  registration (`register_ls_selector` / `apply_ls_selector`), the list is
+  cached on the model (`p_break`/`ls_selector` are construction-time kwargs),
+  and a decay without the kwarg is unchanged.  The kept waves are renumbered as a subsequence, so a
   constraint file naming `…_g_ls_2` binds a different physical wave, and
   `BasisModel.default_L` follows the kept list.  Fixture
   `tests/test_ls_selector.py`.

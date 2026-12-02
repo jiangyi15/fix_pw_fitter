@@ -120,7 +120,7 @@ def test_the_decay_applies_the_selector_and_caches():
 
 def test_an_unknown_selector_is_refused():
     d = _decay(0, 1, 2, spins_b=[-1, 1], ls_selector="weight")
-    with pytest.raises(ValueError, match="only 'qr'"):
+    with pytest.raises(ValueError, match="registered"):
         d.get_ls_list()
 
 
@@ -192,3 +192,28 @@ def test_a_config_can_select_the_qr_basis():
     f.set_phsp(rows)
     nll, grad = f.get_nll(f.initial_values(seed=1))
     assert np.isfinite(nll) and np.all(np.isfinite(grad))
+
+
+def test_a_declared_selector_is_resolved_from_the_registry():
+    """The model hard-codes NO selector: `ls_selector: <name>` is looked up,
+    so a new reduction is a registration, not an `if` in the model."""
+    from tabpwa.decay_tree import register_ls_selector
+
+    @register_ls_selector("test_first")
+    def _first(decay, ls_list):
+        return ls_list[:1]
+
+    d = _decay(1, 1, 1, ls_selector="test_first")
+    assert d.get_ls_list() == [(1, 0)]
+
+
+def test_the_shared_helicity_helpers_match_this_oracle():
+    """`decay_tree.helicity_rows` / `cg_matrix` are the ONE implementation the
+    selector, the H transform and this oracle all read."""
+    from tabpwa.decay_tree import cg_matrix, helicity_rows
+
+    for d in (_decay(1, 1, 2), _decay(0, 1, 2, spins_b=[-1, 1]),
+              _decay(1, 1, 1, p_break=True)):
+        assert helicity_rows(d) == _hel(d)
+        ls = d.get_ls_list()
+        assert np.array_equal(cg_matrix(d, ls), _cg_matrix(d, ls))

@@ -419,6 +419,33 @@ class AmplitudeModel(BaseModel):
                     out.append(tr)
         return out
 
+    def decay_transforms(self):
+        """The coupling transforms the DECAY entries declare.
+
+        The walk knows no basis: each decay model answers with the transform of
+        the basis its entry names (``coupling: <name>``, resolved through the
+        coupling-basis registry).  One per decay MODEL declaration; the
+        constraint manager removes structurally identical duplicates (the
+        transform's ``to_dict``), so the N copies of one vertex across chains
+        share ONE set of coupling parameters.
+        The walk INCLUDES ``decays[0]`` (the top) — unlike the mass/width walk,
+        which starts at the first resonance.
+        """
+        out = []
+        for chain in self.full_decay.chains:
+            for decay in chain.decays:
+                tr = decay.get_model().make_coupling_transform()
+                if tr is not None:
+                    out.append(tr)
+        if out and any("g_lsbar" in t for comb in self.get_ck_map()
+                       for t in comb if isinstance(t, str)):
+            raise ValueError(
+                "coupling basis: a per-decay coupling transform is not "
+                "supported together with CP blocks yet (the ck map carries "
+                "g_lsbar, which no basis produces); drop the coupling "
+                "declaration on a CP config")
+        return out
+
     def particle_transforms(self):
         """The particle models' own transforms — the ``pwa`` family's list.
 
@@ -432,7 +459,7 @@ class AmplitudeModel(BaseModel):
         this method outright rather than asking the base for a switch (see
         "Class policy" in AGENTS.md).
         """
-        return self._particle_mw_transforms()
+        return self._particle_mw_transforms() + self.decay_transforms()
 
 @register_amplitude_model("pwa")
 class PWA(AmplitudeModel):
@@ -774,7 +801,10 @@ class PWAGen(PWA):
         if fixed:
             from tabpwa.param import FixedValueTransform
             out.append(FixedValueTransform(fixed))
-        return out
+        # the H couplers are a DECAY-level option and compose with the basis
+        # transforms above (`ls_names` -> basis weights); a copy of the base
+        # list would drop them on every pwa_gen config
+        return out + self.decay_transforms()
 
     def extra_transforms(self):
         """Each resonance's OWN basis transform — no combined wrapper.

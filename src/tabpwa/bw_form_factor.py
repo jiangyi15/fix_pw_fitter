@@ -36,11 +36,34 @@ import numpy as np
 __all__ = [
     "BarrierFactor", "BARRIER_MODELS", "DEFAULT_BARRIER", "register_barrier",
     "build_barrier", "barrier_names", "form_factor", "barrier_ratio",
+    "decay_barrier",
     "blatt_weisskopf", "exponential",
 ]
 
 BARRIER_MODELS = {}
 DEFAULT_BARRIER = "bw"
+
+
+def decay_barrier(decay, L):
+    """The barrier factor for a DECAY VERTEX at orbital *L*.
+
+    ``barrier:`` is a registered type name or a nested spec, a sibling
+    ``d: <radius>`` sets the radius, and the global build defaults fill what
+    the entry omits.  The decay model delegates here, so the vertex and the
+    model builder share one rule (and one ``get_id`` / ``fl_table`` row).
+    """
+    from tabpwa.build_defaults import get as _build_get
+
+    default_type = _build_get("barrier", DEFAULT_BARRIER)
+    spec = getattr(decay, "barrier", default_type)
+    if isinstance(spec, dict):
+        params = dict(spec)
+        name = params.pop("type", params.pop("name", default_type))
+    else:
+        name, params = spec, {}
+    params.pop("L", None)                          # L is kinematic
+    params.setdefault("d", float(getattr(decay, "d", _build_get("d", 3.0))))
+    return build_barrier(name, L=L, **params)
 
 
 # ── Registry ──────────────────────────────────────────────────────

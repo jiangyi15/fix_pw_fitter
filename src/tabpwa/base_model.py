@@ -283,21 +283,14 @@ class BaseModel:
         spec (``barrier: {type: exp, d: 1.5, alpha: 2.0}``); a sibling
         ``d: <radius>`` sets the default radius.  Defaults to ``bw`` / 3.0.
         Two vertices with the same ``get_id()`` share one ``fl_table`` row.
-        """
-        from tabpwa.bw_form_factor import DEFAULT_BARRIER, build_barrier
-        from .build_defaults import get as _build_get
 
-        default_type = _build_get("barrier", DEFAULT_BARRIER)
-        spec = getattr(decay, "barrier", default_type)
-        if isinstance(spec, dict):
-            params = dict(spec)
-            name = params.pop("type", params.pop("name", default_type))
-        else:
-            name, params = spec, {}
-        params.pop("L", None)                          # L is kinematic
-        params.setdefault("d", float(getattr(decay, "d",
-                                              _build_get("d", 3.0))))
-        return build_barrier(name, L=L, **params)
+        The rule itself lives on the decay-model side
+        (:func:`tabpwa.bw_form_factor.decay_barrier`), so a registered decay
+        model delegates to the same code.
+        """
+        from tabpwa.bw_form_factor import decay_barrier
+
+        return decay_barrier(decay, L)
 
     def build_fl_table(self, forms, n_interp=None):
         """Build the barrier (form-factor) table.

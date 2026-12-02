@@ -1632,6 +1632,52 @@ only, so a three-element entry is a 2-of-3 SPECTATOR shape (by design in
 `config_pwa_gen_mb`/`_mb2`/`_cidx_2f` and `config_skip`/`_one`), never a
 three-body angular amplitude.
 
+**Decay models** (`decay_tree.DecayModel`, design `docs/decay_model_design.md`,
+as built `docs/decay_model.md`).  A decay vertex has a registered model, like a
+particle: `register_decay_model` / `build_decay_model`, selected by the decay
+entry's `model:` (default `ls`, the LS partial-wave enumeration); `Decay.get_model()` builds it lazily, and
+`build_decay_chains` attaches it EAGERLY (a bad name fails at build).
+`get_ls_list`/`get_ls_names` delegate to it, so the default `ls` is the
+historical code bit for bit (the cache lives on the model).  The model names the
+WAVE ENUMERATION, not the coupling basis: `coupling: helicity` is a separate
+declared choice below.  Nothing in the model branches on a variant NAME: the LS
+selector is a registration (`register_ls_selector` / `apply_ls_selector`, `qr`
+today), the coupling basis and the barrier are too, and each hook is called
+unconditionally (a declaration, or None).  `gls_cpv_aabar` is a legacy alias of `ls` (the shipped
+4pi configs carry it).  The barrier is
+DELEGATED, not absorbed: `bw_form_factor.decay_barrier(decay, L)` is the one
+rule behind `BaseModel._barrier` and `DecayModel.barrier(L)`.
+
+**A decay's coupling BASIS is a declared name**, not a model decision: the
+entry says `coupling: <name>` and the base `DecayModel.make_coupling_transform`
+resolves it through the coupling-basis registry (`register_coupling_basis` /
+`build_coupling_transform`; an unknown name raises with the registered list), so
+NO decay model — the default included — carries a basis branch.
+`helicity_params: true` is the historical alias of `coupling: helicity`
+(`coupling_basis_of`), kept so a shipped config is unchanged.
+
+**`coupling: helicity`** (`helicity_params: true`) swaps the fitted `g_ls` for the
+CG-space helicity couplings: `DecayHelicityTransform` outputs the decay's
+`g_ls` slots from `{decay}_H_{λ1}_{λ2}` inputs (`g = A⁻¹H`, `Aᵀ⁻¹` backward),
+with `A` the LS → helicity matrix (`decay_tree.cg_matrix`) on `rank` independent
+ROWS.  It REQUIRES `len(ls) == rank` and refuses at construction otherwise,
+naming `ls_selector: qr` (which guarantees it when the full LS basis is
+redundant).  The rest of the amplitude is untouched: `CKProduct`, the kernel, the
+norm and the likelihood still consume `g_ls`, and `BuildKernelParams` is
+UNCHANGED (it stays the `resolved -> ck/m0/g0` mapping).  The transform inverts
+the g polar chart ITSELF (`w = e^{-iθ}(dQ/dr − i·dQ/dθ/r)`); at exactly
+`g = 0` `dQ/dθ ≡ 0`, so the pair pins only the radial component and the quotient
+is set to 0 — a minimal-norm / radial-projection CONVENTION (not a computable
+limit; the exact cotangent there would need the constraint-side one `CKProduct`
+would expose, design §3.2.1, open).  `AmplitudeModel.decay_transforms()` walks EVERY decay
+(including `decays[0]`) and is included by BOTH `particle_transforms()`
+overrides (`pwa` and `pwa_gen`); it is opt-in per decay and refuses a ck map
+with `g_lsbar` (a CP block has no producer for any declared basis yet).  The constraint PLUGINS
+are name-fixing policies and do NOT inspect produced names: with the H basis a
+`g_ls` that `ck_redundancy` fixes is produced by the transform, so that fix has
+NO effect — pin an H slot for the gauge instead (documented v1 limit).
+Fixture `tests/test_decay_model.py`.
+
 **`ls_selector: qr`** — the per-decay kwarg (`A: [B, C, {ls_selector: qr}]`,
 i.e. the same flat entry the other decay kwargs use) keeps only an INDEPENDENT
 `(l, s)` basis: `decay_tree.ls_selector_qr` builds the LS → helicity matrix
@@ -1649,9 +1695,11 @@ not for an internal one).  With the full `−J…J` helicities the LS basis is
 already independent and nothing is dropped — EXCEPT a coupling forbidden
 outright (an all-zero matrix, e.g. an integer core with an all-half-integer
 `s`), where the selector returns an empty list and the model refuses the decay
-instead of carrying a dead parameter.  Only `qr` is accepted; the list is
-cached per `Decay` (`p_break`/`ls_selector` are construction-time kwargs, and
-a built `Decay` is never mutated), and a decay without the kwarg is unchanged.
+instead of carrying a dead parameter.  `qr` is the only REGISTRATION
+(`register_ls_selector` / `apply_ls_selector`; the model names no selector);
+the list is cached on the MODEL (`p_break`/`ls_selector` are construction-time
+kwargs, and a built `Decay` is never mutated), and a decay without the kwarg is
+unchanged.
 
 Two consequences worth stating: the kept waves are RENUMBERED as a subsequence
 (`g_ls_0…n−1`), so a constraint file that names `…_g_ls_2` binds a different
