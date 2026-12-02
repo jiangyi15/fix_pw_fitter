@@ -76,10 +76,10 @@ class TestToyGenerate:
         assert d["angle"].shape == (30, 24, 3)
 
     def test_reproducible(self):
-        f = Fitter("tests/config_angle.yml", backend="numpy")
-        a = toy_generate(f, 30, seed=9, compute_batch=3000)
-        f2 = Fitter("tests/config_angle.yml", backend="numpy")
-        b = toy_generate(f2, 30, seed=9, compute_batch=3000)
+        f = Fitter("tests/config_toy.yml", backend="numpy")
+        a = toy_generate(f, 30, seed=9, compute_batch=200)
+        f2 = Fitter("tests/config_toy.yml", backend="numpy")
+        b = toy_generate(f2, 30, seed=9, compute_batch=200)
         assert np.array_equal(a["momenta"], b["momenta"])
         assert np.array_equal(a["P"], b["P"])
 

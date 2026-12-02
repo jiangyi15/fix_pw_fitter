@@ -30,7 +30,15 @@ from tabpwa.phasespace import fix_beam
 
 CFG_PWA = "tests/config_pwa.yml"
 CFG_GEN = "tests/config_pwa_gen.yml"
-CFG_TD = "tests/config_amp.yml"
+# A MINIMAL TD fixture: the toy machinery (law, ceiling, cache, dispatch) is
+# independent of the production amplitude, and tests/config_amp.yml is the
+# 3-topology x 8-block tree (16 top entries, 496 ck) whose narrow resonances
+# accept at ~1 % at the resume gate's own point — 26.7 s for its 500-event
+# resume gate, 3.5 s on this fixture.
+CFG_TD = "tests/config_toy.yml"
+# the 24-row legacy TD layout (3 topologies x 8 blocks) is a property of THAT
+# tree; only the row-describing gate needs it
+CFG_TD_LEGACY = "tests/config_amp.yml"
 
 
 def _fitter(path, backend):
@@ -532,7 +540,7 @@ def test_the_extra_var_declaration_defines_the_toy_law():
     f = Fitter(dic, backend="numpy")
     f.apply_constrains()
     x0 = f.initial_values(seed=1)
-    data = f.generate_toy(x0, 6, seed=2, oversample=1)
+    data = f.generate_toy(x0, 6, seed=2, compute_batch=200)
     assert data["time"].min() >= 2.0 and data["time"].max() <= 3.0
     assert np.all(data["frac"] == 1.0)
 
@@ -540,7 +548,7 @@ def test_the_extra_var_declaration_defines_the_toy_law():
     dic["data"]["extra_var"]["time"] = {"default": 4.0}
     g = Fitter(dic, backend="numpy")
     g.apply_constrains()
-    d2 = g.generate_toy(g.initial_values(seed=1), 3, seed=2, oversample=1)
+    d2 = g.generate_toy(g.initial_values(seed=1), 3, seed=2, compute_batch=200)
     assert np.all(d2["time"] == 4.0)
 
 
@@ -548,8 +556,8 @@ def test_the_td_toy_generates_at_x0():
     """The hook must feed the FLAT x0 to build_params, not a resolved dict.
 
     ``param_dict`` is a RESOLVED dict and the constraint manager re-resolves it,
-    which moved the generating point (measured: rhoA_mass 0.769 → 1.46) while
-    ``ToyStats.truth`` still reported x0.
+    which moved the generating point (measured on this fixture: m0 0.77 → 1.52)
+    while ``ToyStats.truth`` still reported x0.
     """
     from tabpwa.toy_generator import _build_params
 
@@ -562,24 +570,32 @@ def test_the_td_toy_generates_at_x0():
     assert not np.allclose(moved, want)
 
 
-def test_the_td_ceiling_is_raised_not_fixed():
+def test_the_td_ceiling_is_raised_not_fixed(monkeypatch):
     """A later batch above the calibration max RAISES the TD ceiling.
 
     The old rule was a FIXED ``1.3·max(calibration)`` bound, and an event above
-    it is accepted with probability 1 instead of P/P_max — silently biased.  With
-    ``p_max_margin=1`` and a 100-event calibration against 1000-event proposal
-    batches a later batch exceeds it, so ``p_max >= max accepted P`` is exactly
-    the invariant the raise buys.
+    it is accepted with probability 1 instead of P/P_max — silently biased.  A
+    TINY calibration (``compute_batch=10``) against later `compute_batch`-sized
+    batches forces the raise; the wrapped helper COUNTS it, so the gate cannot
+    go vacuous when the amplitude is smooth enough that the calibration maximum
+    happens to hold.
     """
+    import tabpwa.toy_generator as tg
     from tabpwa.toy_generator import toy_generate
 
+    raised = []
+    orig = tg.raise_ceiling
+
+    def counting(*a, **k):
+        raised.append(a[1:3])
+        return orig(*a, **k)
+
+    monkeypatch.setattr(tg, "raise_ceiling", counting)
     f = _fitter(CFG_TD, "numpy")
-    # 40 accepted, not 300: at this amplitude's 0.09 % efficiency that is 452
-    # proposal batches, i.e. the "later batch above the calibration max" is
-    # exercised many times over, while the accepted count only buys time
-    # (MEASURED: 300 -> 42.5 s, 40 -> 7.2 s, same p_max).
-    ev = toy_generate(f, 40, seed=3, compute_batch=100, p_max_margin=1.0,
+    ev = toy_generate(f, 40, seed=3, compute_batch=10, p_max_margin=1.0,
                       progress=False)
+    assert raised, "the later batch never exceeded the calibration max"
+    # the raise keeps the invariant the fixed 1.3x bound broke
     assert ev["p_max"] >= float(ev["P"].max()) * (1 - 1e-12)
     with pytest.raises(ValueError, match="p_max_margin"):
         toy_generate(f, 5, seed=1, p_max_margin=0.9)
@@ -686,7 +702,7 @@ def test_the_frac_time_overrides_are_scalars():
     x0 = f.initial_values(seed=1)
     with pytest.raises(ValueError, match="override has 4 values"):
         f.generate_toy(x0, 5, seed=1, time=np.arange(4.0))
-    d = f.generate_toy(x0, 3, seed=1, oversample=1, time=7.5, frac=1.0)
+    d = f.generate_toy(x0, 3, seed=1, compute_batch=200, time=7.5, frac=1.0)
     assert np.all(d["time"] == 7.5) and np.all(d["frac"] == 1.0)
 
 
@@ -707,7 +723,7 @@ def test_generate_toy_dispatches_the_time_dependent_model():
     """``flavour_tag_mix``: frac/time columns, and no norm sample from here."""
     f = _fitter(CFG_TD, "numpy")
     x0 = f.initial_values(seed=4)
-    data, stats = f.generate_toy(x0, 5, seed=3, oversample=2, stats=True)
+    data, stats = f.generate_toy(x0, 5, seed=3, compute_batch=200, stats=True)
     assert stats.maxp is None
     assert len(data["mass"]) == 5
     assert {"mass", "q", "angle", "frac", "time", "weight"} <= set(data)
@@ -727,8 +743,8 @@ def test_the_td_toy_rows_describe_the_momenta_it_returns():
     from tabpwa.momenta_to_data import momenta_to_data
     from tabpwa.toy_generator import toy_generate
 
-    f = _fitter(CFG_TD, "numpy")
-    ev = toy_generate(f, 10, seed=3)
+    f = _fitter(CFG_TD_LEGACY, "numpy")
+    ev = toy_generate(f, 10, seed=3, compute_batch=200)
     ref = momenta_to_data(ev["momenta"])
     n = len(ev["momenta"])
     # the tree fill, so the legacy layout is matched at the fp64 floor, not

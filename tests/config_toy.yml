@@ -1,0 +1,33 @@
+# A minimal time-dependent (B -> 4pi) fixture for the TOY tests: the generator's
+# law, ceiling, cache and dispatch do not depend on the production amplitude,
+# so the resonances are deliberately BROAD.  A narrow pair peaks |A|^2 on a
+# small part of a 4pi phase space, which made every toy cost ~1000 proposals
+# per accepted event; this shape keeps the same 8-block structure at a few
+# percent acceptance.
+amp_model: flavour_tag_mix
+data:
+    dat_order: [pip1, pim1, pip2, pim2]
+    identical_particles: [[pip1, pip2], [pim1, pim2]]
+    cp_particles: [[pip1, pim1], [pip2, pim2]]
+    extra_var:
+        time:
+            default: 1.0
+            random: {dist: uniform, low: 0.0, high: 10.0}
+        frac:
+            default: 0.5
+            random: {dist: choice, a: [0, 1]}
+decay:
+    B:
+    - [R1, R2, p_break: true]
+    R1: [pip1, pim1]
+    R2: [pip2, pim2]
+particle:
+    $top: B
+    $finals: [pip1, pim1, pip2, pim2]
+    B: {J: 0, P: -1, mass: 5.279}
+    R1: {J: 1, P: -1, mass: 0.77, width: 3.0, model: BW}
+    R2: {J: 1, P: -1, mass: 0.77, width: 3.0, model: BW}
+    pip1: {J: 0, P: -1, mass: 0.1396}
+    pim1: {J: 0, P: -1, mass: 0.1396}
+    pip2: {J: 0, P: -1, mass: 0.1396}
+    pim2: {J: 0, P: -1, mass: 0.1396}

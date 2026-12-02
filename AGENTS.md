@@ -36,6 +36,14 @@ say what is missing, and wait — do not "checkpoint" it as a commit.  A
 follow-up fix commit is for problems *discovered later*, never for work
 the author already knew was incomplete at commit time.
 
+**Every commit is reviewed by a subagent first.**  Before staging, give the
+pending diff and its stated scope to a review subagent; fix what it finds and
+send the revised tree back until a pass reports NO NEW ISSUES.  A summary is a
+claim, not evidence: the reviewer must inspect the diff, and the tests must be
+re-run on the tree that is actually committed (a fix after the green run makes
+that run stale).  Docs-only commits still need the review; the test re-run
+applies whenever code changed.
+
 ## Versioning & changelog
 
 The version has ONE source: `src/tabpwa/_version.py` (`__version__`).
