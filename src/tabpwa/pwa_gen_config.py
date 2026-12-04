@@ -202,6 +202,21 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
     states = model._helicity_external_states()
     P = len(states)
 
+    # `pwa_gen` reuses ONE angular formula per base wave for every block, so
+    # a CP block is the base formula on conjugated momenta.  That is correct
+    # only when EVERY final is spin-0, where the CP projection relabel
+    # (`lambda_i -> -lambda_{CP(i)}`, applied to every leaf) is the identity.
+    # A spinful final — self-conjugate included, its helicity is negated —
+    # needs the relabel, which this flat path does not apply.  Refuse rather
+    # than silently producing a non-conjugate block (`amp_model: pwa`).
+    if model.decay_tree.n_cp > 1:
+        from tabpwa.pwa_build import spinful_finals
+        if spinful_finals(model.decay_tree):
+            raise ValueError(
+                "pwa_gen: cp_particles with a SPINFUL final is not "
+                "implemented (the flat angular matrix is block-invariant); "
+                "use `amp_model: pwa` for this process")
+
     mass_grid, m_min, m_delta = model.gamma_grid(n_interp)
     q_lo, q_hi = model.get_max_q_range()
     q_grid = np.clip(np.linspace(q_lo, q_hi, n_interp), 0, np.inf)

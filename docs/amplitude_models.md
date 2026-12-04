@@ -270,6 +270,15 @@ momenta, and the CP/parity transform is applied to the DATA.  The angle basis
 KEY, however, uses the block-rebased column, so a CP block gets its own rows —
 its columns are a different function of the event.
 
+That invariance is exact only when EVERY final is spin-0 (then the CP
+projection relabel `lambda_i -> -lambda_{CP(i)}` is the identity).  A spinful
+final — a self-conjugate one included, its helicity is negated — makes the CP
+block a different angular matrix, and the flat builder does not apply the
+relabel, so a `cp_particles` config with any spinful final is REFUSED
+(`pwa_gen: cp_particles with a SPINFUL final is not implemented`); use
+`amp_model: pwa` for that process.  Spin-0 CP (the fixtures below) is
+unchanged.
+
 Fixtures: `tests/config_pwa_gen_ident.yml` (identical only, 2 blocks) and
 `tests/config_pwa_gen_cp.yml` (identical AND CP on the same pair, 4 blocks —
 the hardest case).  Gates in `tests/test_pwa_gen_blocks.py`, including two

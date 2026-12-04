@@ -21,7 +21,10 @@ Gates:
    same physical pair), which is what makes a stale index visible;
 4. all three backends agree with ``numpy_flat`` on ``Q``/``P``/gradients;
 5. ``(P, dck)``-vs-central-differences: the block expansion must not disturb
-   the analytic gradients.
+   the analytic gradients;
+6. a `cp_particles` config with ANY spinful final is REFUSED (the flat
+   angular matrix is block-invariant; the CP projection relabel is not
+   applied), while spin-0 CP still builds.
 
 Test data stays INSIDE both interpolation grids.
 """
@@ -409,3 +412,25 @@ def test_dck_matches_central_differences(cfg):
     got = 2.0 * np.real(np.asarray(g["ck"])).ravel()
     assert _rel(got, fd) <= 2e-4, f"dck vs FD: {_rel(got, fd):.2e}"
     be.free()
+
+
+def test_spinful_cp_is_refused():
+    """``pwa_gen`` reuses one angular formula per base wave, so a spinful CP
+    block cannot be the conjugate of its base without the projection relabel
+    (not implemented).  Refuse rather than silently produce a wrong block."""
+    cfg = {
+        "amp_model": "pwa_gen", "defaults": {"n_interp": 2000},
+        "data": {"dat_order": ["p", "pbar", "eta"],
+                 "cp_particles": [["p", "pbar"]]},
+        "decay": {"J": [["R", "eta"]], "R": ["p", "pbar"]},
+        "particle": {
+            "$top": "J", "$finals": ["p", "pbar", "eta"],
+            "J": {"J": 1, "P": -1, "mass": 3.0968},
+            "R": {"J": 1, "P": -1, "mass": 0.8, "width": 0.15},
+            "p": {"J": 0.5, "P": 1, "mass": 0.938,
+                  "spins": [-0.5, 0.5]},
+            "pbar": {"J": 0.5, "P": -1, "mass": 0.938,
+                     "spins": [-0.5, 0.5]},
+            "eta": {"J": 0, "P": 1, "mass": 0.548}}}
+    with pytest.raises(ValueError, match="SPINFUL"):
+        Fitter(cfg, backend="numpy_flat", autoload=False)
