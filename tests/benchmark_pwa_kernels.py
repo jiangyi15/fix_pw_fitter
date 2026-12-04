@@ -105,21 +105,26 @@ def tile_case(kc, n_proj, k):
         raise ValueError("n_proj and k must be >= 1")
 
     ma = np.asarray(kc["matrix_angle"])
-    B, n_wave = ma.shape
+    B, n_cols = ma.shape
     P0 = int(kc.get("n_proj", 1) or 1)
-    N = n_wave // P0
-    n_res = np.asarray(kc["bw_order"]).size // n_wave
-    n_decay = np.asarray(kc["fl_order"]).size // n_wave
+    # per-wave kernel config: the wave axis excludes the projection axis
+    N = int(kc["n_wave"])
+    assert n_cols == P0 * N, (n_cols, P0, N)
+    n_res = np.asarray(kc["bw_order"]).size // N
+    n_decay = np.asarray(kc["fl_order"]).size // N
 
     ma = _fit_proj(ma.reshape(B, P0, N), 1, n_proj)          # (B, n_proj, N)
-    bw = _fit_proj(np.asarray(kc["bw_order"]).reshape(P0, N, n_res), 0, n_proj)
-    flo = _fit_proj(np.asarray(kc["fl_order"]).reshape(P0, N, n_decay), 0, n_proj)
+    # bw_order/fl_order are per-wave (projection-independent): only tile the
+    # wave axis, k times.
+    bw = np.asarray(kc["bw_order"]).reshape(N, n_res)
+    flo = np.asarray(kc["fl_order"]).reshape(N, n_decay)
 
     out = copy.copy(kc)
     out["n_proj"] = n_proj
+    out["n_wave"] = N * k
     out["matrix_angle"] = np.tile(ma, (1, 1, k)).reshape(B, n_proj * N * k)
-    out["bw_order"] = np.tile(bw, (1, k, 1)).reshape(-1)
-    out["fl_order"] = np.tile(flo, (1, k, 1)).reshape(-1)
+    out["bw_order"] = np.tile(bw, (k, 1)).reshape(-1)
+    out["fl_order"] = np.tile(flo, (k, 1)).reshape(-1)
 
     ck_map = list(kc.get("ck_map", []))
     if len(ck_map) == N:

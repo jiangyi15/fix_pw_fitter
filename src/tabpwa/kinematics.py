@@ -35,12 +35,12 @@ MAX_NODES = 24
 def needs_alignment_columns(n_active_topo, n_spinful):
     """Does the numpy fill append alignment Euler columns?
 
-    ``pwa_event_data_tree`` sets ``need_align = len(active) > 1 and
-    bool(spinful_names)`` and then adds ``3`` columns per spinful final.  A
-    single ACTIVE topology never gets them, so a spinful final alone is not a
-    reason to refuse — only a spinful final SHARED by several active topologies.
+    ``pwa_event_data_tree`` adds ``3`` columns per SPINFUL final whenever the
+    process has any (single active topology included) so the angular terms and
+    the event rows agree without a scope flag.  The compiled row kernel does
+    not produce them, so any spinful final makes it refuse.
     """
-    return bool(n_active_topo > 1 and n_spinful > 0)
+    return bool(n_spinful > 0)
 
 
 @dataclass
@@ -107,9 +107,8 @@ class KinematicsPlan:
         if needs_alignment_columns(len(chains), len(spinful)):
             raise ValueError(
                 "cpu_kin: the row kernel does not produce the alignment Euler "
-                f"columns (3 per spinful final) that the numpy fill adds when "
-                f"spinful finals {spinful} are shared by "
-                f"{len(chains)} active topologies; keep the numpy preprocessor "
+                f"columns (3 per spinful final) that the numpy fill adds for "
+                f"the spinful finals {spinful}; keep the numpy preprocessor "
                 "for this model")
         n_topo = int(tree.n_topo)
         n_res = int(tree.n_res)

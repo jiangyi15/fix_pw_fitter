@@ -5,8 +5,9 @@ This builds kernel-config dicts for the ``cuda_v4_pwa`` / ``numpy_pwa``
 family directly from a YAML Config, without the legacy 8-block
 flavour/CP/identical-particle machinery:
 
-    n_wave = n_proj · N          entries p-major, w = p·N + k
-    A_p(e) = Σ_k ck_k · a_{p,k}(e)    one shared ck (length N)
+    n_wave = len(ck)             one coupling per (block, wave)
+    cols   = n_proj · n_wave     matrix_angle columns, [p][b][w]
+    A_p(e) = Σ_k ck_k · a_{p,k}(e)    one shared ck
     P(e)   = Σ_p |A_p(e)|²
 
 where the projections p are the *external spin projections* of the top
@@ -486,8 +487,8 @@ def pwa_event_data_tree(cfg, kc, chains_by_topo, momenta, spinful_names=(),
     * ``q``    (n, n_topo*n_decay): slot ``n_decay*tid + idx`` <- two-body
       |p| of decay *idx* from its parent/child masses,
     * ``angle``(n, n_topo, n_base [+3*len(spinful_names)]): canonical
-      phi-first vertex columns; plus per-row alignment euler columns when
-      the spinful finals are shared by >1 active topology.
+      phi-first vertex columns; plus per-row alignment euler columns
+      whenever the process has SPINFUL finals (any topology count).
 
     Every DECLARED topology row is filled with real values: active rows use
     their partial-wave chain, rows whose pairing declares no resonances are
@@ -516,7 +517,9 @@ def pwa_event_data_tree(cfg, kc, chains_by_topo, momenta, spinful_names=(),
     rows = [ch if ch is not None else _duck_chain_from_struct(cfg, t)
             for t, ch in enumerate(real)]
     active = [ch for ch in real if ch is not None]
-    need_align = len(active) > 1 and bool(spinful_names)
+    # SPINFUL finals ALWAYS align (single topology included), matching the
+    # angular-term builder — no scope flag, so the two cannot disagree.
+    need_align = bool(spinful_names)
     nv = len(rows[0].decays)
 
     mass = np.zeros((n, n_topo * n_res))

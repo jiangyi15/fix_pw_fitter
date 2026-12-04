@@ -414,8 +414,10 @@ class AutoPWABackend(AutoBackend):
     faster member of this family is CONDITIONAL: ``cuda_v4_pwa_cache`` is
     strictly fixed m0/g0 (it raises otherwise), and ``cuda_v4_pwa_s0d`` /
     ``s0e`` / ``1bw`` guard ``n_res == 1`` — which is NOT the same as "not our
-    fixtures": the kernels compute ``n_res = bw_order.size // n_wave`` with
-    ``n_wave = matrix_angle.shape[1] = P·N``, so ``tests/config_pwa.yml`` is
+    fixtures": the wrappers tile to the flat ``[p][b][w]`` layout and compute
+    ``n_res = bw_order.size // matrix_angle.shape[1]`` (the BW-factor count per
+    column; the config's ``n_wave`` is the ck size ``len(get_ck_map())``, not
+    ``matrix_angle``'s width), so ``tests/config_pwa.yml`` is
     ``n_res = 1`` and those variants DO construct on it (``config_angle.yml``,
     the TD fixture, is the ``n_res = 2`` one).  What is not knowable here is
     the ordering that decides between them: ``s0e`` wins below ``ne ≈ 2.7 M``

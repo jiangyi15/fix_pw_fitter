@@ -176,9 +176,11 @@ class CPUKernelPWAV5:
         print(f"✓ CPU PWA v5 kernel (C + OpenMP, float64, "
               f"resolution_size={self.resolution_size})")
 
-        c = config
+        from ..wave_order import tile_wave_orders
+
+        c = tile_wave_orders(config)
         self.config = c
-        self.n_wave = c["matrix_angle"].shape[1]       # P·N entries / event
+        self.n_wave = c["matrix_angle"].shape[1]       # n_proj·n_wave columns
         self.n_proj = int(c.get("n_proj", 1) or 1)
         if self.n_wave % self.n_proj != 0:
             raise ValueError(

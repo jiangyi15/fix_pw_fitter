@@ -111,7 +111,8 @@ class CUDAKernelV2F32:
             raise RuntimeError("No CUDA devices found")
 
         # ---- config dimensions ----
-        c = config  # shorthand
+        from ..wave_order import tile_wave_orders
+        c = tile_wave_orders(config)
         self.config = c
         self.n_wave = c["matrix_angle"].shape[1]
         self.n_res = c["bw_order"].size // self.n_wave

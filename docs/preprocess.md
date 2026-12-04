@@ -56,9 +56,11 @@ The numpy stage is the REFERENCE: gated as a per-quantity MAX diff (mass/q at
 1e-14, angles `< 1e-9` at the fp64 flow floor) on the fixture shapes, plus a
 FIVE-final config (three levels, `n_res=2`), the pwa five-final path and a
 `J=1/2` final.  It refuses only what the numpy fill would
-SHAPE differently: the ALIGNMENT case — spinful finals shared by MORE THAN ONE
-ACTIVE topology (`kinematics.needs_alignment_columns`, the same predicate as
-`pwa_event_data_tree`'s `need_align`).  The class branches on no model and no
+SHAPE differently: the ALIGNMENT case — any SPINFUL final, single active
+topology included (`kinematics.needs_alignment_columns` = `n_spinful > 0`, the
+same predicate as `pwa_event_data_tree`'s `need_align = bool(spinful_names)`).
+The compiled row kernel emits no alignment columns, so it cannot build such a
+model at all.  The class branches on no model and no
 structure: the model's DECLARED per-event columns (`extra_columns`, i.e.
 `frac`/`time`) arrive as CONSTRUCTOR arguments, pass through, and a missing one
 is filled with its declared default (`extra_defaults`, the TD `frac` 0.5 /

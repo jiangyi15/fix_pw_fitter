@@ -89,22 +89,25 @@ def _projection_duplicate(ret, n_proj):
     Every projection owns the same full wave list (the duplicated
     ``matrix_angle`` columns are identical copies until the spin/helicity
     angular generator lands — the angular difference per projection is the
-    later, physics step).  The kernel config thereby gains a projection
-    axis: ``n_wave → n_proj·n_wave`` while ``ck`` keeps length
+    later, physics step).  ``matrix_angle`` thereby gains the projection
+    axis (``shape[1] = n_proj·n_wave``) while ``ck`` keeps length
     ``n_wave`` (shared across projections).
 
-    Only the *per-wave* arrays are duplicated: ``matrix_angle`` (columns)
-    and ``bw_order`` / ``fl_order`` (rows).  The index/unique arrays
-    (``m0_index``, ``mass_index``, gamma/fl tables, …) are shared by all
-    projections and stay untouched.
+    Only ``matrix_angle`` (columns) is duplicated here.  ``bw_order`` /
+    ``fl_order`` stay per ``(block, wave)``: the kernel expands them to the
+    per-column ``[p][b][w]`` layout itself
+    (:func:`tabpwa.wave_order.tile_wave_orders`), so duplicating them here
+    would double-tile.  The index/unique arrays (``m0_index``,
+    ``mass_index``, gamma/fl tables, …) are shared by all projections and
+    stay untouched.
     """
     ret = dict(ret)
     for key in ("matrix_angle",):
         if key in ret:
             ret[key] = np.concatenate([ret[key]] * n_proj, axis=1)
-    for key in ("bw_order", "fl_order"):
-        if key in ret:
-            ret[key] = np.concatenate([ret[key]] * n_proj, axis=0)
+    # ``bw_order`` / ``fl_order`` stay per (block, wave): the kernel tiles them
+    # to the per-column layout itself (``wave_order.tile_wave_orders``), so
+    # duplicating them here would double-tile.
     return ret
 
 
@@ -448,10 +451,11 @@ class BaseModel:
                                   phi_first=True)
             return m
 
-        # ---- no alignment needed (spinless finals, legacy int lam, or a
-        # ---- single active topology): original per-state tree monomial ----
-        need_align = (aligned_idx and new_canon is not None
-                      and self._n_active_topologies() > 1)
+        # ---- no alignment needed (spinless finals or legacy int lam):
+        # ---- original per-state tree monomial.  SPINFUL finals ALWAYS
+        # ---- align, single topology included, so the angular terms and
+        # ---- the event rows (pwa_build) agree without a scope flag.
+        need_align = bool(aligned_idx and new_canon is not None)
         if not need_align:
             mono = _mono(new_canon)
             terms = []
@@ -471,7 +475,6 @@ class BaseModel:
             return terms
 
         # ---- spinful finals: rotate to the common final axis ------------
-        base_len = None
         align_terms = []          # per aligned final: list of (coef, 3 entries)
         for g, pos in enumerate(aligned_idx):
             jf = finJ[pos]
@@ -499,8 +502,6 @@ class BaseModel:
             for pos, val in zip(aligned_idx, old_leaf):
                 old_canon[pos] = val
             mono = _mono(tuple(old_canon))
-            if base_len is None:
-                base_len = len(next(iter(mono)))
             for key, cv in mono.items():
                 extkey = key + tuple(entries)
                 acc[extkey] = acc.get(extkey, 0.0) + coef_align * cv
@@ -634,8 +635,13 @@ class BaseModel:
                     col[self.unique_angle_basis.index(basis_key)] = ang["coeffs"]
                 matrix_cols.append(col)
         ret["matrix_angle"] = np.stack(matrix_cols, axis=-1)
-        ret["bw_order"] = np.array(bw_order * P)   # p-major row duplication
-        ret["fl_order"] = np.array(fl_order * P)
+        # Per (block, wave): NO projection axis.  The BW / form-factor do not
+        # depend on the projection; the backend repeats them over P
+        # (``wave_order.tile_wave_orders``) for the kernels that index per
+        # column.  Keeping the CONFIG per-wave avoids storing the same value P
+        # times.
+        ret["bw_order"] = np.array(bw_order)
+        ret["fl_order"] = np.array(fl_order)
 
         angle_index = []
         angle_k = []
@@ -712,6 +718,33 @@ class BaseModel:
         """Kernel config (compatibility shim → :meth:`build_base_kernel_config`)."""
         return self.build_base_kernel_config()
 
+    def _cp_leaf_projection_perm(self):
+        """Projection order of the charge-conjugate block: ``lambda -> -lambda``.
+
+        The CP block shares the base ``matrix_angle`` except that its projection
+        index is the base projection with every LEAF (final-state) helicity
+        negated and the TOP helicity held fixed.  The top index is the external
+        polarization, not a helicity of the transformed momenta, so the exact
+        identity for the ``pwa`` tree is
+        ``A(CP p; c)[sigma[p]] = A(p; s_CP c)[p]`` with ``sigma`` this leaf
+        flip; negating the top as well does NOT satisfy it.  With spin-0 finals
+        ``leaf`` is all-zero and ``sigma`` is the identity (a no-op).  Raises if
+        the states are not closed under the flip (an asymmetric ``spins`` set
+        cannot be CP-relabelled).
+        """
+        states = self._helicity_external_states()
+        idx = {s: i for i, s in enumerate(states)}
+        sig = []
+        for (lt, leaf) in states:
+            target = (lt, tuple(-x for x in leaf))
+            if target not in idx:
+                raise ValueError(
+                    "cp_particles: external helicity states are not closed "
+                    "under lambda -> -lambda (leaf helicities); declare "
+                    "symmetric `spins` for every final.")
+            sig.append(idx[target])
+        return sig
+
     def build_base_kernel_config(self):
         """Base index config, built with the config ``defaults`` in scope."""
         with self._default_context():
@@ -778,7 +811,39 @@ class BaseModel:
         ret["bw_order"] = _shift_repeat(base["bw_order"], len(self.unique_bw))
         ret["fl_order"] = _shift_repeat(base["fl_order"], len(self.unique_fl))
         ret["angle_index"] = _shift_repeat(base["angle_index"], self.n_topo)
-        ret["matrix_angle"] = _matrix_repeat(base["matrix_angle"])
+        # ── charge-conjugate block: leaf-helicity relabel (lambda -> -lambda)
+        # The CP data is already conjugate(columns) + 3-momentum p -> -p.  The
+        # CP block also needs its PROJECTION index permuted (top helicity
+        # fixed, every leaf helicity negated) so that, with the SAME ck, it
+        # reproduces the base amplitude with s_CP*ck.  The couplings stay
+        # independent (g_lsbar): the s_CP relation is a CP-conservation choice
+        # for the caller, not baked in.
+        if n_cp > 1:
+            _sig = self._cp_leaf_projection_perm()
+            _Nw = base["n_wave_base"]
+            _perm_cols = np.array([_sig[p] * _Nw + k
+                                   for p in range(P) for k in range(_Nw)])
+            _M_cp = base["matrix_angle"][:, _perm_cols]
+        else:
+            _M_cp = base["matrix_angle"]
+        _angle_blocks = [_M_cp if (n_cp > 1 and i >= n_perm)
+                         else base["matrix_angle"] for i in range(C)]
+        _nb = len(_angle_blocks)
+        _W = base["n_wave_base"]
+        # Block-diagonal rows [b][basis], columns [b][p][w] for now.
+        _M_bpw = np.concatenate([
+            np.concatenate([_angle_blocks[i] if i == j
+                            else np.zeros_like(_angle_blocks[i])
+                            for j in range(_nb)], axis=1)
+            for i in range(_nb)], axis=0)
+        # The flat kernel reshapes `(ne, n_proj, n_wave)` and dots each
+        # projection's `n_wave = C·W` columns with the BLOCK-MAJOR ck
+        # (`[b][w]`), so the columns must be ordered [p][b][w]: interleave
+        # the block axis under the projection axis.
+        _col = np.array([b * P * _W + p * _W + w
+                         for p in range(P) for b in range(_nb)
+                         for w in range(_W)])
+        ret["matrix_angle"] = np.ascontiguousarray(_M_bpw[:, _col])
         ret["matrix_gamma"] = _matrix_repeat(base["matrix_gamma"])
         ret["n_perm"] = n_perm
         ret["n_cp"] = n_cp
@@ -797,6 +862,11 @@ class BaseModel:
         # duplicated matrix_angle columns are identical copies (the angular
         # difference per projection is filled in later).
         ret["n_proj"] = P
+        # ``n_wave`` IS the ck size (one coupling per (block, wave), shared
+        # across projections) == ``len(params["ck"])`` at compute.  The backend
+        # derives ``n_proj = matrix_angle.shape[1] // n_wave`` and
+        # ``n_res = bw_order.size // n_wave`` from it.
+        ret["n_wave"] = len(self.get_ck_map())
         for meta in ("ck_map", "variables", "phi_mix", "top_j0",
                      "n_proj_base"):
             if meta in base:

@@ -122,11 +122,13 @@ class CUDAKernelPolarised:
                 "cuda_polarised: gen must be a (n_gen, P, P) complex array, "
                 f"got shape {gen.shape}")
 
-        c = config
+        from ..wave_order import tile_wave_orders
+
+        c = tile_wave_orders(config)
         self.config = c
         self.gen = gen                      # (n_gen, P, P) rho basis
         self.n_gen = int(gen.shape[0])
-        self.n_wave = c["matrix_angle"].shape[1]     # P·N entries per event
+        self.n_wave = c["matrix_angle"].shape[1]     # n_proj·n_wave columns
         self.n_proj = int(c.get("n_proj", 1))
         if self.n_wave % self.n_proj != 0:
             raise ValueError(

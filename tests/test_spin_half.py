@@ -93,7 +93,11 @@ def test_the_projection_count_is_the_product_over_top_and_finals():
     ]
     n_wave = len(f.model.get_ck_map())
     assert kc["n_proj"] == 4
-    assert np.asarray(kc["matrix_angle"]).shape == (16, 4 * n_wave)
+    # 4 canonical vertex columns + 3 alignment Euler columns for the spinful
+    # final N (alignment is always on for spinful finals).
+    assert np.asarray(kc["angle_k"]).shape[1] == 4 + 3
+    n_basis = np.asarray(kc["angle_k"]).shape[0]
+    assert np.asarray(kc["matrix_angle"]).shape == (n_basis, 4 * n_wave)
 
 
 def test_a_half_integer_resonance_decaying_to_two_scalars_is_refused():
@@ -165,4 +169,5 @@ def test_a_half_integer_final_reaches_the_event_builder():
     ev = f.generate_phsp(8, seed=1)
     assert ev["mass"].shape[0] == 8
     assert np.isfinite(ev["angle"]).all()
-    assert ev["angle"].shape[-1] == 4          # the fixture's angle columns
+    # 4 vertex columns + 3 alignment Euler columns for the spinful final N
+    assert ev["angle"].shape[-1] == 4 + 3

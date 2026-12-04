@@ -489,17 +489,23 @@ def _chain_su2_frames(chain, mom_name_arrays):
 
 
 def _cm_reference_frames(mom_name_arrays, spinful_names):
-    """Center-of-mass alignment reference per spinful final (tf-pwa rule2).
+    """Center-of-mass alignment reference per spinful final.
 
     For each final the reference frame is built from the LAB axes and the
     particle's own CM momentum only - completely independent of any decay
-    chain.  ``r_ref = inv(r) Bp r`` with r the rotation taking the lab z
-    axis onto the momentum direction and Bp the boost along it
-    (``aligned_angle_ref_rule2`` in tf-pwa/cal_angle.py); the reference
-    boost matrix is the identity.
+    chain.  ``r_ref = r``, the pure rotation taking the lab z axis onto the
+    momentum direction, for EVERY spinful final (massive or massless).
+
+    This drops the massive rest-frame boost ``inv(r) Bp r`` of tf-pwa's
+    ``aligned_angle_ref_rule2``: that boost is not parity-covariant
+    (``Euler(R2 Bz R1) != Euler(R2 R1)``), so under ``p -> -p`` a massive
+    final's frame picks up an event-dependent Wigner rotation and the CP
+    leaf/helicity relabel breaks (measured residual ~0.9; the rotation-only
+    reference gives the ~1e-8 numerical floor).  A z-boost applied after
+    ``r`` is a right z-boost and drops out of the Euler extraction, so it is
+    not needed.  The reference boost matrix is the identity.
     """
-    from tabpwa.su2 import (Identity, _mul, Rotation_y, Rotation_z, Boost_z,
-                            Boost_z_from_p, inv as su2_inv)
+    from tabpwa.su2 import _mul, Rotation_y, Rotation_z
     r_ref = {}
     for nm in spinful_names:
         p = np.asarray(mom_name_arrays[nm], dtype=float)      # (N,4) in CM
@@ -518,12 +524,10 @@ def _cm_reference_frames(mom_name_arrays, spinful_names):
         alpha = np.arctan2(np.einsum('ni,ni->n', p3, y0),
                            np.einsum('ni,ni->n', p3, x0))
         r = _mul(Rotation_y(beta), Rotation_z(alpha))
-        Bp = Boost_z_from_p(p)
-        rr = _mul(_mul(su2_inv(r), Bp), r)
-        ml = _massless_mask(p)
-        if np.any(ml):
-            rr = np.where(ml[..., None, None], Identity(p.shape[0]), rr)
-        r_ref[nm] = rr
+        # Rotation-only reference for EVERY spinful final, massive included:
+        # the massive boost inv(r)·Bp·r is not parity-covariant and breaks the
+        # CP leaf/helicity relabel (see the docstring); r alone is covariant.
+        r_ref[nm] = r
     return r_ref
 
 
@@ -534,7 +538,7 @@ def child_xz_cm(zc, x0, z0):
 
 def aligned_euler_from_momenta(chains, mom_name_arrays, spinful_names,
                                final_rest=False, align_ref="center_mass"):
-    """Alignment euler angles for spinful finals shared by >1 topology.
+    """Alignment euler angles for spinful finals (any topology count).
 
     Mirrors ``cal_angle_from_particle`` in tf-pwa/cal_angle.py with either
     alignment reference:
@@ -564,10 +568,8 @@ def aligned_euler_from_momenta(chains, mom_name_arrays, spinful_names,
 
     Returns:
         dict name -> (n_events, n_chains, 3) euler columns ordered like
-        *chains*, or None for a single active topology.
+        *chains* (a single chain is the ``n_chains == 1`` case).
     """
-    if len(chains) <= 1:
-        return None
     from tabpwa.su2 import Identity, _mul, inv as su2_inv, get_euler_angle
     frames = [_chain_su2_frames(dc, mom_name_arrays) for dc in chains]
     if align_ref == "center_mass":

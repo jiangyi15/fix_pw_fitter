@@ -26,7 +26,8 @@ class PWAONNXBuilder:
     """
 
     def __init__(self, kernel_config):
-        kc = kernel_config
+        from .wave_order import tile_wave_orders
+        kc = tile_wave_orders(kernel_config)
 
         self.n_wave = kc["matrix_angle"].shape[1]
         self.n_res = kc["bw_order"].size // self.n_wave

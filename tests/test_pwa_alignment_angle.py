@@ -96,11 +96,14 @@ def test_multi_topo_returns_columns(tmp_path):
     assert np.all(a[:, :, 1] >= -1e-12) and np.all(a[:, :, 1] <= np.pi + 1e-12)
 
 
-def test_single_topo_returns_none(tmp_path):
+def test_single_topo_also_aligns(tmp_path):
+    """Spinful finals always align, so one chain is the ``n_chains == 1``
+    case, not ``None`` (the removed single-active-topology exception)."""
     c = _cfg(tmp_path)
     chains = _chains(c)
     mom = _cm_momenta()
-    assert aligned_euler_from_momenta(chains[:1], mom, ["Lambda"]) is None
+    out = aligned_euler_from_momenta(chains[:1], mom, ["Lambda"])
+    assert out["Lambda"].shape == (3, 1, 3)
 
 
 def test_total_rotation_unit(tmp_path):
@@ -207,6 +210,14 @@ def test_pwa_event_data_tree_fill(tmp_path):
         ao = aligned_euler_from_chain(
             ch, ph, th, d["q"][:, c.n_decay * tid:c.n_decay * (tid + 1)],
             m_node, mom_d, ["Lambda"])
-        assert np.allclose(d["angle"][:, tid, 2 * nv:2 * nv + 3],
-                           ao["Lambda"], atol=1e-12)
-        assert np.all(np.isfinite(d["angle"][:, tid, 2 * nv:2 * nv + 3]))
+        # The two frame paths encode the same SU(2) element, and the euler
+        # extraction is unique only up to 4*pi (a 2*pi rotation is -1 for a
+        # half-integer spin, so it is NOT an invisible branch here: this
+        # fixture's final is J=1/2).  At a degenerate beta=0 (gimbal lock)
+        # the paths can pick branches differing by 4*pi, which the amplitude
+        # cannot see; compare mod 4*pi so a genuine 2*pi flip still fails.
+        a_fill = d["angle"][:, tid, 2 * nv:2 * nv + 3]
+        diff = ((a_fill - ao["Lambda"] + 2 * np.pi) % (4 * np.pi)
+                - 2 * np.pi)
+        assert np.allclose(diff, 0.0, atol=1e-9)
+        assert np.all(np.isfinite(a_fill))

@@ -14,7 +14,10 @@ import numpy as np
 class NumpyKernel:
     """Gradient computation with correct Wirtinger calculus throughout"""
     
-    def __init__(self, config):
+    def __init__(self, config, tile=True):
+        from .wave_order import tile_wave_orders
+        if tile:
+            config = tile_wave_orders(config)
         self.m0_index = config["m0_index"]
         self.g0_index = config["g0_index"]
         self.fl_type = config["fl_type"]
@@ -37,7 +40,10 @@ class NumpyKernel:
 
         self.n_basis = self.angle_k.shape[0]
         self.n_angle = self.angle_k.shape[1]
-        self.n_wave = self.matrix_angle.shape[1]
+        if tile:
+            self.n_wave = self.matrix_angle.shape[1]      # per-column (legacy)
+        else:
+            self.n_wave = int(config["n_wave"])           # per-wave (ck size)
         self.n_res = self.bw_order.size // self.n_wave
         self.n_decay = self.fl_order.size // self.n_wave
 

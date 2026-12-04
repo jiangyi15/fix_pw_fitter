@@ -22,7 +22,7 @@ def _synth(fitter, n, seed):
     gspan = float(kc["gamma_delta"]) * np.asarray(kc["gamma_table"]).shape[-1]
     return {"mass": (gmin + 0.05) + (0.9 * gspan - 0.1) * rs.rand(n, n_mass),
             "q": np.abs(rs.randn(n, n_q)) + 0.3,
-            "angle": rs.uniform(-np.pi, np.pi, size=(n, n_at * nac)),
+            "angle": rs.uniform(-np.pi, np.pi, size=(n, n_at, nac)),
             "weight": np.ones(n), "bkg": np.ones(n)}
 
 

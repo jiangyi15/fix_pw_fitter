@@ -217,7 +217,6 @@ KERNEL_CONFIGS = [
     "tests/config_pwa_gen_ident.yml",    # identical particles: 2 blocks
     "tests/config_pwa_gen_mb.yml",       # FIVE finals, three levels, n_res=2
     "tests/config_skip_one.yml",         # FIVE finals on the pwa path
-    "tests/config_pwa_gen_spin_half.yml",  # a J=1/2 final (one active topology)
     "tests/config_angle.yml",            # TD: 4pi, frac/time pass through
 ]
 
@@ -273,14 +272,20 @@ def test_the_kernel_preprocessor_matches_the_numpy_one(cfg):
 
 
 def test_the_alignment_refusal_follows_the_numpy_condition():
-    """`pwa_event_data_tree` adds alignment columns only when spinful finals are
-    SHARED by more than one ACTIVE topology — a single active one needs none,
-    and a spinful final alone is therefore not a reason to refuse."""
+    """`pwa_event_data_tree` adds 3 alignment columns per SPINFUL final
+    whenever the process has any of them (single active topology included),
+    so the compiled row kernel — which does not produce those columns —
+    must refuse."""
     from tabpwa.kinematics import needs_alignment_columns as need
 
-    assert need(1, 1) is False          # one active topology: no columns
-    assert need(2, 1) is True           # shared: the numpy fill adds 3 per final
+    assert need(1, 1) is True           # a spinful final: always aligned
+    assert need(2, 1) is True           # shared by two topologies
     assert need(2, 0) is False          # no spinful final at all
+
+    # a single-active-topology spinful fixture is refused by name
+    with pytest.raises(ValueError, match="alignment Euler"):
+        Fitter("tests/config_pwa_gen_spin_half.yml", backend="numpy_flat",
+               autoload=False, preprocessor="kernel")
 
 
 def test_the_kernel_preprocessor_is_registered_for_every_structured_model():

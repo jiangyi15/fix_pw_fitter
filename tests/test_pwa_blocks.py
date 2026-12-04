@@ -119,3 +119,281 @@ def test_cp_block_reverses_three_momentum():
     nres, ndec = tree.n_res, tree.n_decay
     assert np.allclose(d["mass"][:, cp_b * tree.n_topo * nres:(cp_b + 1) * tree.n_topo * nres],
                        direct["mass"])
+
+
+def _cp_fixture(cp, spinful_final):
+    """In-memory CP fixture: ``B -> rho X, rho -> pip pim`` (X gamma or eta)."""
+    part = {
+        "$top": "B", "B": {"J": 1, "P": -1, "mass": 5.279},
+        "rho": {"J": 1, "P": -1, "mass": 0.77, "width": 0.15,
+                "model": "BWR"},
+        "pip": {"J": 0, "P": -1, "mass": 0.1396},
+        "pim": {"J": 0, "P": -1, "mass": 0.1396},
+    }
+    if spinful_final:
+        part["gamma"] = {"J": 1, "P": -1, "mass": 0.0, "spins": [-1, 1]}
+        part["$finals"] = ["pip", "pim", "gamma"]
+        decay = {"B": [["rho", "gamma", {"p_break": True}]],
+                 "rho": ["pip", "pim", {"p_break": True}]}
+        order = ["pip", "pim", "gamma"]
+    else:
+        part["eta"] = {"J": 0, "P": 1, "mass": 0.548}
+        part["$finals"] = ["pip", "pim", "eta"]
+        decay = {"B": [["rho", "eta", {"p_break": True}]],
+                 "rho": ["pip", "pim", {"p_break": True}]}
+        order = ["pip", "pim", "eta"]
+    data = {"dat_order": order}
+    if cp:
+        data["cp_particles"] = [["pip", "pim"]]
+    return {"amp_model": "pwa", "data": data, "decay": decay,
+            "particle": part}
+
+
+def _block_cols(M, b, n_blocks, n_proj, n_wave):
+    """Row/column slice of row-block *b* in the ``[p][b][w]`` layout.
+
+    Rows stay block-major; columns are projection-major with the block axis
+    next (the flat kernel dots a projection's whole ``C·W`` columns with the
+    block-major ck), so block *b*'s ``(P, W)`` columns are gathered per
+    projection.
+    """
+    nr = M.shape[0] // n_blocks
+    idx = [p * (n_blocks * n_wave) + b * n_wave + w
+           for p in range(n_proj) for w in range(n_wave)]
+    return M[b * nr:(b + 1) * nr][:, idx]
+
+
+def _ka(fit, mom):
+    k = fit.kernel_config
+    d = fit.preprocessor({"momenta": mom})
+    ang = np.take(d["angle"], k["angle_index"], axis=-2)
+    return np.prod(np.cos(ang * k["angle_k"] + k["angle_b"]), axis=-1)
+
+
+def test_cp_block_relabels_leaf_projection():
+    """CP block == base ``matrix_angle`` with every LEAF helicity negated.
+
+    Non-tautological: with only the CP block active (``ck = [0, g]``) its
+    per-projection amplitude equals the BASE block's with the CP-sign
+    couplings ``s_CP*g`` (``s_CP = (-1)^(L+1)``), and the CP block differs from
+    the base, so the relabel is really applied.  The top helicity is NOT
+    flipped (it is an external index; flipping it breaks the identity).
+    """
+    from tabpwa import Fitter
+
+    f_cp = Fitter(_cp_fixture(True, spinful_final=True),
+                  backend="numpy_pwa", autoload=False)
+    f0 = Fitter(_cp_fixture(False, spinful_final=True),
+                backend="numpy_pwa", autoload=False)
+    base = f0.model.build_single_index()
+    Nw, Pp = base["n_wave_base"], base["n_proj_base"]
+    Mb = base["matrix_angle"]
+    M = f_cp.kernel_config["matrix_angle"]
+    C = int(f_cp.kernel_config["n_blocks"])
+
+    assert f_cp.model._cp_leaf_projection_perm() == [1, 0, 3, 2, 5, 4]
+    # independent recompute of the leaf relabel from the state list
+    st = f_cp.model._helicity_external_states()
+    idx = {s: i for i, s in enumerate(st)}
+    sig = [idx[(lt, tuple(-x for x in leaf))] for (lt, leaf) in st]
+    perm = np.array([sig[p] * Nw + k for p in range(Pp) for k in range(Nw)])
+
+    Mcp = _block_cols(M, 1, C, Pp, Nw)
+    Mbase = _block_cols(M, 0, C, Pp, Nw)
+    assert np.allclose(Mcp, Mb[:, perm])   # CP block
+    assert np.allclose(Mbase, Mb)          # base untouched
+    assert not np.allclose(Mcp, Mb)        # relabel applied
+
+    L = [int(l) for l, _ in
+         f0.model.decay_tree.full.chains[0].decays[0].get_ls_list()]
+    s_cp = np.array([(-1) ** (l + 1) for l in L], complex)
+    assert len(s_cp) == Nw
+    rng = np.random.default_rng(4)
+    g = rng.normal(size=Nw) + 1j * rng.normal(size=Nw)
+    mom = np.asarray(f0.generate_phsp(40, seed=1, momenta=True))
+    cp_mom = mom[:, [1, 0, 2]].copy()
+    cp_mom[:, :, 1:] *= -1.0
+    A_cp = ((_ka(f0, cp_mom) @ Mcp)
+            .reshape(len(mom), Pp, Nw).reshape(-1, Nw) @ g
+            ).reshape(len(mom), Pp)
+    A_b = ((_ka(f0, mom) @ Mb)
+           .reshape(len(mom), Pp, Nw).reshape(-1, Nw) @ (s_cp * g)
+           ).reshape(len(mom), Pp)
+    assert np.allclose(A_cp, A_b)
+
+
+def test_cp_block_is_identity_for_spinless_finals():
+    """With spin-0 finals the leaf tuple is all-zero, so sigma is the identity."""
+    from tabpwa import Fitter
+
+    f_cp = Fitter(_cp_fixture(True, spinful_final=False),
+                  backend="numpy_pwa", autoload=False)
+    f0 = Fitter(_cp_fixture(False, spinful_final=False),
+                backend="numpy_pwa", autoload=False)
+    base = f0.model.build_single_index()
+    Pp = base["n_proj_base"]
+    Nw = base["n_wave_base"]
+    Mb = base["matrix_angle"]
+    M = f_cp.kernel_config["matrix_angle"]
+    C = int(f_cp.kernel_config["n_blocks"])
+    assert f_cp.model._cp_leaf_projection_perm() == list(range(Pp))
+    assert np.allclose(_block_cols(M, 1, C, Pp, Nw), Mb)
+    assert np.allclose(_block_cols(M, 0, C, Pp, Nw), Mb)
+
+
+def test_matrix_angle_without_cp_is_the_base_block():
+    from tabpwa import Fitter
+
+    f0 = Fitter(_cp_fixture(False, spinful_final=True),
+                backend="numpy_pwa", autoload=False)
+    base = f0.model.build_single_index()
+    assert np.array_equal(f0.kernel_config["matrix_angle"],
+                          base["matrix_angle"])
+
+
+def test_cp_block_massive_final_uses_rotation_reference():
+    """A massive spinful final gives a fixed CP map under alignment.
+
+    Regression for the aligned reference: the massive rest-frame boost
+    ``inv(r)·Bp·r`` is not parity-covariant, so the CP leaf relabel broke
+    (residual ~0.9).  The rotation-only reference restores a fixed map to the
+    numerical floor (~1e-8).  Spinful finals always take the aligned path.
+    """
+    from tabpwa import Fitter
+
+    def cfg(cp):
+        part = {
+            "$top": "B", "B": {"J": 1, "P": -1, "mass": 5.279},
+            "R": {"J": 1, "P": -1, "mass": 1.0, "width": 0.15,
+                  "model": "BWR"},
+            "X": {"J": 1, "P": -1, "mass": 1.0, "spins": [-1, 0, 1]},
+            "pip": {"J": 0, "P": -1, "mass": 0.1396},
+            "pim": {"J": 0, "P": -1, "mass": 0.1396},
+        }
+        data = {"dat_order": ["pip", "pim", "X"]}
+        if cp:
+            data["cp_particles"] = [["pip", "pim"]]
+        return {
+            "amp_model": "pwa", "data": data,
+            "decay": {"B": [["R", "X", {"p_break": True}]],
+                      "R": ["pip", "pim", {"p_break": True}]},
+            "particle": {**part, "$finals": ["pip", "pim", "X"]},
+        }
+
+    f_cp = Fitter(cfg(True), backend="numpy_pwa", autoload=False)
+    f0 = Fitter(cfg(False), backend="numpy_pwa", autoload=False)
+    base = f0.model.build_single_index()
+    Nw, Pp = base["n_wave_base"], base["n_proj_base"]
+    Mb = base["matrix_angle"]
+    M = f_cp.kernel_config["matrix_angle"]
+    C = int(f_cp.kernel_config["n_blocks"])
+    st = f_cp.model._helicity_external_states()
+    idx = {s: i for i, s in enumerate(st)}
+    sig = [idx[(lt, tuple(-x for x in leaf))] for (lt, leaf) in st]
+    perm = np.array([sig[p] * Nw + k for p in range(Pp) for k in range(Nw)])
+    Mcp = _block_cols(M, 1, C, Pp, Nw)
+    assert np.allclose(Mcp, Mb[:, perm])
+
+    mom = np.asarray(f0.generate_phsp(60, seed=1, momenta=True))
+    cp_mom = mom[:, [1, 0, 2]].copy()
+    cp_mom[:, :, 1:] *= -1.0
+    Fp = (_ka(f0, mom) @ Mb).reshape(-1, Nw)
+    Fcp = (_ka(f0, cp_mom) @ Mcp).reshape(-1, Nw)
+    R, _, _, _ = np.linalg.lstsq(Fp, Fcp, rcond=None)
+    res = np.linalg.norm(Fp @ R - Fcp) / np.linalg.norm(Fcp)
+    assert res < 1e-6        # ~0.94 with inv(r)·Bp·r, ~1e-8 with r
+
+
+def test_multiblock_per_wave_config_matches_flat_gram():
+    """blocks > 1 AND n_proj > 1: the per-wave ``NumpyPWA`` equals the flat
+    Gram reference.
+
+    Guards the ``[p][b][w]`` column order shared by ``matrix_angle`` and the
+    tiled ``bw_order``/``fl_order``: the flat kernel reshapes
+    ``(ne, n_proj, n_wave)`` and dots each projection's ``n_wave = C·W``
+    columns with the block-major ``ck``.  A ``[b][p][w]`` layout scrambles
+    those groups (a silent ~9 % intensity error), and only this
+    blocks-and-projections combination exposes it.
+    """
+    import pytest
+
+    from tabpwa import Fitter
+    from tabpwa.integrated_pwa import IntegratedPWA
+    from tabpwa.numpy_pwa import NumpyPWA
+    from tabpwa.wave_order import tile_wave_orders
+
+    f = Fitter(_cp_fixture(True, spinful_final=False), backend="numpy_pwa",
+               autoload=False)
+    kc = f.kernel_config
+    C = int(kc["n_blocks"])
+    P = int(kc["n_proj"])
+    n_wave = int(kc["n_wave"])
+    assert C == 2 and P > 1
+    assert kc["matrix_angle"].shape[1] == P * n_wave
+
+    # INDEPENDENT layout gate (neither consumer is used): the config columns
+    # must be the block-diagonal base interleaved [b][p][w] -> [p][b][w].
+    base = f.model.build_single_index()
+    Mb = np.asarray(base["matrix_angle"])
+    W = int(base["n_wave_base"])
+    assert W * C == n_wave and Mb.shape[1] == P * W
+    nr, nc = Mb.shape
+    M_bpw = np.zeros((C * nr, C * nc), dtype=complex)
+    for b in range(C):
+        M_bpw[b * nr:(b + 1) * nr, b * nc:(b + 1) * nc] = Mb
+    cols = [b * P * W + p * W + w
+            for p in range(P) for b in range(C) for w in range(W)]
+    assert np.array_equal(kc["matrix_angle"], M_bpw[:, cols])
+
+    # and each tiled column pairs with its own (block, wave) BW row
+    tiled = tile_wave_orders(kc)
+    pw = np.asarray(kc["bw_order"])
+    for p in range(P):
+        for b in range(C):
+            for w in range(W):
+                j = p * (C * W) + b * W + w
+                assert tiled["bw_order"][j] == pw[b * W + w]
+
+    rs = np.random.RandomState(0)
+    ne = 200
+    n_at = int(np.max(kc["angle_index"])) + 1
+    nac = int(np.asarray(kc["angle_k"]).shape[-1])
+    n_mass = int(np.max(kc["mass_index"])) + 1
+    n_q = int(np.max(kc["fl_q_index"])) + 1
+    gmin = float(kc["gamma_min"])
+    gspan = (float(kc["gamma_delta"])
+             * np.asarray(kc["gamma_table"]).shape[-1])
+    data = {
+        "mass": (gmin + 0.05) + (0.9 * gspan - 0.1) * rs.rand(ne, n_mass),
+        "q": np.abs(rs.randn(ne, n_q)) + 0.3,
+        "angle": rs.uniform(-np.pi, np.pi, (ne, n_at, nac)),
+        "weight": np.ones(ne),
+        "bkg": np.ones(ne),
+    }
+    rng = np.random.RandomState(2)
+    ck = rng.normal(size=n_wave) + 1j * rng.normal(size=n_wave)
+    m0 = rng.uniform(0.7, 1.5, int(np.max(kc["m0_index"])) + 1)
+    g0 = rng.uniform(0.05, 0.5, int(np.max(kc["g0_index"])) + 1)
+    params = {"ck": ck, "m0": m0, "g0": g0}
+
+    npw = NumpyPWA(kc)
+    _Q, grads, P = npw.compute(params, npw.load_data(data))
+    ip = IntegratedPWA(kc)
+    D = ip.gram(data, m0, g0)
+    assert ip.norm(ck, D) == pytest.approx(float(np.asarray(P).sum()),
+                                           rel=1e-10)
+
+    # backward: dQ/dRe(ck_k) = 2 Re(grad_ck) — probes the block-reduced
+    # BW/FL chain that the forward comparison above does not exercise
+    eps = 1e-6
+    for k in (0, 1, n_wave - 1):
+        cp = ck.copy()
+        cp[k] += eps
+        qp = npw.compute({"ck": cp, "m0": m0, "g0": g0},
+                         npw.load_data(data))[0]
+        cm = ck.copy()
+        cm[k] -= eps
+        qm = npw.compute({"ck": cm, "m0": m0, "g0": g0},
+                         npw.load_data(data))[0]
+        assert (qp - qm) / (2 * eps) == pytest.approx(
+            2 * np.asarray(grads["ck"]).real[k], rel=1e-6)

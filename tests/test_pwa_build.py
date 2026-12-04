@@ -50,11 +50,11 @@ def test_builder_shapes(kc):
     assert kc["n_identical"] == 1 and kc["n_cp"] == 1
     N = kc["matrix_angle"].shape[1] // kc["n_proj"]
     assert len(kc["wave_names"]) == N
-    # per-wave row arrays p-major duplicated (kernel contract):
-    # entries = n_wave rows, each with n_res BW / n_decay FL entries
-    n_wave = kc["matrix_angle"].shape[1]
-    assert len(kc["bw_order"]) == n_wave          # n_res == 1 for jpsi
-    assert len(kc["fl_order"]) == 2 * n_wave      # n_decay == 2
+    # per-wave row arrays (NO projection tiling in the config):
+    # n_wave base waves, each with n_res BW / n_decay FL entries
+    assert kc["n_wave"] == N
+    assert len(kc["bw_order"]) == N               # n_res == 1 for jpsi
+    assert len(kc["fl_order"]) == 2 * N           # n_decay == 2
 
 
 def test_matrix_matches_engine(kc):
@@ -449,8 +449,9 @@ def test_cascade_two_decaying_daughters_spinful_finals(tmp_path):
     assert nproj == 12 and n_wave == 24 and n_wave % nproj == 0
     assert n_wave // nproj == 2            # Lambda-Lambdabar S,D waves
     assert len(kc["angle_k"]) > 0
-    # single active topology -> NO alignment angles: only the 6 vertex angles
-    assert kc["angle_k"].shape[1] == 6
+    # spinful finals ALWAYS align: 6 vertex angles + 3 per spinful final
+    # (p and pbar) = 12 columns, even with a single active topology.
+    assert kc["angle_k"].shape[1] == 6 + 3 * 2
 
 
 def _circ(d):

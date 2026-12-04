@@ -104,7 +104,8 @@ class CPUKernelV3:
         print("✓ CPU v3 kernel (C + OpenMP + AVX2)")
 
         # ---- config dimensions ----
-        c = config
+        from ..wave_order import tile_wave_orders
+        c = tile_wave_orders(config)
         self.config = c
         self.n_wave = c["matrix_angle"].shape[1]
         self.n_res = c["bw_order"].size // self.n_wave

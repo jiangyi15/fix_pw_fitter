@@ -63,9 +63,12 @@ once at load_data (fp64 compute, float2 storage — constant over the fit) and
 reused every compute() call, while ``1/bw_p`` is recomputed per iteration so
 the m0/g0 gradients keep flowing.
 
-The kernel config must provide ``n_proj`` and the p-major-duplicated arrays
-(matrix_angle with P·N columns, bw_order/fl_order/mass_index/... repeated P
-times).  ``params["ck"]`` has length N = n_wave / n_proj.
+The wrapper accepts the builder's PER-WAVE config and calls
+``wave_order.tile_wave_orders`` once: ``matrix_angle`` has
+``n_proj·n_wave`` columns in ``[p][b][w]`` order; only ``bw_order``/
+``fl_order`` are expanded to that per-column layout (``mass_index``/
+``m0_index``/``g0_index`` and the gamma/fl tables stay per unique BW/gamma
+row and are untouched).  ``params["ck"]`` has length ``n_wave`` (the ck size).
 """
 
 import os
@@ -162,9 +165,11 @@ class CUDAKernelV4PWAS0D:
         else:
             raise RuntimeError("No CUDA devices found")
 
-        c = config
+        from ..wave_order import tile_wave_orders
+
+        c = tile_wave_orders(config)
         self.config = c
-        self.n_wave = c["matrix_angle"].shape[1]     # P·N entries per event
+        self.n_wave = c["matrix_angle"].shape[1]     # n_proj·n_wave columns
         self.n_proj = int(c.get("n_proj", 1))
         if self.n_wave % self.n_proj != 0:
             raise ValueError(

@@ -26,6 +26,8 @@ amp_factor_cached      : full spatial factor from a filled cache (numpy referenc
 
 import numpy as np
 
+from .wave_order import tile_wave_orders
+
 
 def build_amp_cache_layout(config):
     """Wave → minimal angular-cache-slot mapping.
@@ -44,6 +46,7 @@ def build_amp_cache_layout(config):
         (slot → a representative wave used to compute the cached value),
         and *n_uniq* is the number of unique (column, fl-row) pairs.
     """
+    config = tile_wave_orders(config)      # accept per-wave or flat, once
     n_wave = config["matrix_angle"].shape[1]
     n_decay = config["fl_order"].size // n_wave
     cols = config["matrix_angle"].T                    # (n_wave, n_basis)
@@ -80,6 +83,7 @@ def fill_amp_cache(data, config, kernel, rep_of_slot):
     Returns:
         complex ndarray (n_events, n_uniq) of cached Amp values.
     """
+    config = tile_wave_orders(config)      # accept per-wave or flat, once
     momentum = data["q"]
     angle = data["angle"]
     n_events = momentum.shape[0]
@@ -125,6 +129,7 @@ def amp_factor_cached(data, config, kernel, m0, g0, slot_of_wave,
     Returns:
         complex ndarray (n_events, n_wave) of common_amp_factor.
     """
+    config = tile_wave_orders(config)      # accept per-wave or flat, once
     mass = data["mass"]
     n_events = mass.shape[0]
     n_wave = config["matrix_angle"].shape[1]

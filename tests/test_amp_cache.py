@@ -176,3 +176,22 @@ if __name__ == "__main__":
         test_cached_forward_matches_reference(cfg)
         test_cached_gradients_match_reference(cfg)
     print("\nAll amp_cache tests passed!")
+
+
+def test_layout_accepts_a_per_wave_config():
+    """``amp_cache`` tiles once itself, so a RAW (per-wave) config with
+    ``n_proj > 1`` and its tiled copy give the same slot map.
+
+    Before, the raw per-wave ``bw_order``/``fl_order`` (length ``n_wave``)
+    were divided by the ``n_proj·n_wave`` column count, so the layout
+    crashed for any multi-projection config (the fixtures are ``n_proj=1``).
+    """
+    from tabpwa.wave_order import tile_wave_orders
+
+    c = Config("tests/config_pwa.yml").build_all_index()
+    assert int(c["n_proj"]) > 1
+    raw = build_amp_cache_layout(c)
+    tiled = build_amp_cache_layout(tile_wave_orders(c))
+    assert raw[0] == tiled[0]
+    assert np.array_equal(raw[1], tiled[1])
+    assert np.array_equal(raw[2], tiled[2])

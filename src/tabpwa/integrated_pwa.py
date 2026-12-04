@@ -45,6 +45,12 @@ class IntegratedPWA:
 
     def __init__(self, config):
         from tabpwa.amp_cache import build_amp_cache_layout  # noqa: F401
+        from .wave_order import tile_wave_orders
+        # IntegratedPWA's own `_common` is the legacy per-column form (flat),
+        # so it keeps the tiled config; `norm_from_data` builds a per-wave
+        # `NumpyPWA`, which needs the RAW (per-wave) config.
+        self.config_raw = config
+        config = tile_wave_orders(config)
         self.config = config
         self.n_wave = config["matrix_angle"].shape[1]
         self.n_proj = int(config.get("n_proj", 1) or 1)
@@ -86,7 +92,12 @@ class IntegratedPWA:
         fl_all = np.take(fl, k.fl_order, axis=-1)
         fl_p = np.prod(fl_all.reshape(ne, n_wave, k.n_decay), axis=-1)
 
-        ang = np.take(data["angle"], k.angle_index, axis=-2)
+        angle = np.asarray(data["angle"])
+        if angle.ndim != 3:
+            raise ValueError(
+                "integrated_pwa: data['angle'] must be 3-D (n_events, "
+                f"n_topo, n_angles); got shape {angle.shape}")
+        ang = np.take(angle, k.angle_index, axis=-2)
         ka = np.prod(np.cos(ang * k.angle_k + k.angle_b), axis=-1)
         fa = ka @ k.matrix_angle
 
@@ -120,7 +131,7 @@ class IntegratedPWA:
     def norm_from_data(self, data, params, weight=None):
         """Direct (un-integrated) norm: Σ_e w_e P(e) — for validation."""
         from tabpwa.numpy_pwa import NumpyPWA
-        npw = NumpyPWA(self.config)
+        npw = NumpyPWA(self.config_raw)
         h = npw.load_data(data)
         _, _, P = npw.compute(params, h)
         if P is None:

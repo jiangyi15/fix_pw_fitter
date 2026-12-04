@@ -299,6 +299,48 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- **Spinful finals ALWAYS take the aligned path.**  The single-active-
+  topology exception is gone: `need_align` is now `bool(spinful finals)` in
+  both the angular-term builder and the event-row builder, so the two can
+  never disagree about the angle layout.  A spinful-final config gains 3
+  alignment Euler columns per spinful final for any topology count, and the
+  compiled `kernel` preprocessor — which does not produce those columns —
+  refuses such a model (the `numpy` reference remains).  (`pwa`/`pwa_gen`
+  tree paths.)
+- **The kernel config carries the wave axis WITHOUT the projection axis.**
+  `bw_order`/`fl_order` are per `(block, wave)` (length `n_wave`) instead of
+  being repeated over projections, `matrix_angle` keeps `n_proj·n_wave`
+  columns, and `config["n_wave"] = len(get_ck_map())` is the ck size
+  (`C·N`, NOT the base `ck_map` list length `N`).  `n_proj` is
+  `matrix_angle.shape[1] // n_wave` and `n_res`/`n_decay` divide by `n_wave`;
+  no `cp_block` special case.  The backends that index per column expand the
+  per-wave arrays to `[p][b][w]` (whole-array repeat over projections) in
+  `wave_order.tile_wave_orders`, so every frozen kernel and `IntegratedPWA`
+  keep the legacy flat layout; `NumpyPWA` uses its own `NumpyPWAKernel`
+  (per-wave, no tiling) and the TD `NumpyKernel._compute` is untouched.  The
+  block-diagonal `matrix_angle` columns are reordered `[b][p][w] -> [p][b][w]`
+  so a projection's whole `C·W` column group dots with the block-major `ck`;
+  a `[b][p][w]` ordering scrambles the flat groups whenever
+  `n_blocks > 1 and n_proj > 1` (measured ~9 % intensity error).  It is gated
+  structurally by
+  `tests/test_pwa_blocks.py::test_multiblock_per_wave_config_matches_flat_gram`
+  (the config columns equal an independently built block-diagonal interleave)
+  and numerically by the CP block tests
+  (`test_cp_block_relabels_leaf_projection`,
+  `test_cp_block_massive_final_uses_rotation_reference`).
+- The spinful-final alignment reference is now the pure rotation `r`
+  (lab z -> final momentum) for **every** final, massive included; the
+  massive rest-frame boost `inv(r)·Bp·r` of tf-pwa's `aligned_angle_ref_rule2`
+  is dropped.  That boost is not parity-covariant (`Euler(R2·Bz·R1) !=
+  Euler(R2·R1)`), so under `p -> -p` a massive final's frame picked up an
+  event-dependent Wigner rotation and a CP leaf/helicity relabel could not
+  reproduce the conjugate amplitude (measured residual ~0.9); with `r` alone
+  the residual is the ~1e-8 numerical floor.  A z-boost after `r` is a right
+  z-boost and drops out of the Euler extraction, so it is not needed.  For a
+  final whose external helicity set is COMPLETE (`2J+1`, the default) this is a
+  gauge relabel of the spin frame with the rate unchanged; a declared `spins:`
+  subset (or the massless line, whose old reference was `Identity`, not `r`)
+  is a real change in the computed intensity, not a gauge transformation.
 - The row builder is a PREPROCESSOR implementation, not a model method.  The
   `numpy` stage now fills from the DECAY TREE (`build_tree_event_data(tree, None,
   …)`, deriving `variables`/`phi_mix` itself) and the compiled `kernel` stage
@@ -479,6 +521,23 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- The charge-conjugate (`cp_particles`) block's `matrix_angle` now applies the
+  `lambda -> -lambda` PROJECTION relabel: its projection column blocks are the
+  base's with every LEAF (final-state) helicity negated and the top index held
+  fixed.  Before, the CP block was a verbatim copy of the base, so its
+  per-projection amplitude was the base's with the CP couplings rather than the
+  CP-conjugate `A(CP p; c)[sigma[p]] = A(p; s_CP c)[p]`.  This is a no-op when
+  every final is spin-0 (the leaf tuple is then all-zero).  The couplings stay
+  independent (`g_ls` vs `g_lsbar`): the `s_CP` sign relation between them (an
+  example is `s_CP = (-1)^{L+1}` for `B -> rho gamma`; the sign depends on the
+  final-state CP) is a CP-conservation choice for the caller, not baked into
+  the block build.  (`pwa` tree path; `pwa_gen` builds its config separately.)
+- The CP leaf relabel now REFUSES a `cp_particles` config whose declared
+  `spins:` set for a final is not closed under `lambda -> -lambda` (a
+  restricted set that does not contain the conjugate helicity): the relabel
+  has no column to map to, so the config fails at build time instead of
+  silently producing a non-conjugate block.  A full `-J..J` set (the default)
+  and every spin-0 final are unaffected.
 - The spinless-top angle basis is now TOPOLOGY-AWARE, by ONE flag.
   `canonical_variables` drops `phi0`/`theta0`/`phi1` for a spinless top and that
   LAYOUT is topology-independent (a binary tree's vertex count is fixed by its
