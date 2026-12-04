@@ -747,6 +747,11 @@ def symmetry_factors(data_spec):
     data = data_spec or {}
     id_groups = [list(g) for g in (data.get("identical_particles") or [])]
     cp_groups = [list(g) for g in (data.get("cp_particles") or [])]
+    for g in cp_groups:
+        if len(g) != 2:
+            raise ValueError(
+                "cp_particles: a CP group must be a PAIR (a particle and its "
+                f"antiparticle), got {g}")
     n_perm = 1
     for g in id_groups:
         n_perm *= math.factorial(len(g))

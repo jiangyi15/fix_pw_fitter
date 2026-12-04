@@ -667,6 +667,38 @@ def block_orders(finals, data):
     return block_column_orders(finals, id_groups, cp_groups)
 
 
+def _cp_alignment_from_base(base_angle, cp_angle, spinful_names, partner):
+    """Replace a CP block's alignment euler columns with the SU(2) image of
+    the BASE block's columns.
+
+    The CP frame of slot *f* is the frame of its CP PARTNER, conjugated:
+    ``(alpha, beta, gamma) -> (shift - alpha, beta, -gamma)`` with
+    ``shift = pi`` when the pair is EXCHANGED (two different slots) and ``0``
+    for a self-conjugate final.  Deriving it from the base (rather than
+    recomputing from the swapped momenta) fixes the representative: the
+    independent euler extraction picks the other ``2*pi`` branch on some
+    events, which is a real amplitude sign for a half-integer spin.
+    """
+    n_align = 3 * len(spinful_names)
+    nb = cp_angle.shape[-1] - n_align
+    pos = {nm: i for i, nm in enumerate(spinful_names)}
+    out = np.array(cp_angle, dtype=float, copy=True)
+    for f, nm in enumerate(spinful_names):
+        pnm = partner.get(nm, nm)
+        if pnm != nm and pnm not in pos:
+            raise ValueError(
+                f"cp_particles: CP partner {pnm!r} of {nm!r} has no "
+                "alignment column; both members of a CP pair must carry "
+                "the same (spinful) alignment")
+        src = pos[pnm] if pnm != nm else f
+        shift = 0.0 if pnm == nm else np.pi
+        d0, s0 = nb + 3 * f, nb + 3 * src
+        out[:, :, d0] = shift - base_angle[:, :, s0]
+        out[:, :, d0 + 1] = base_angle[:, :, s0 + 1]
+        out[:, :, d0 + 2] = -base_angle[:, :, s0 + 2]
+    return out
+
+
 def build_tree_event_data(cfg, kc, chains_by_topo, momenta, spinful_names=(),
                           cm_boost=True, blocks=None, chunk=1_000_000):
     """Tree event data with identical-particle / CP block expansion.
@@ -700,8 +732,9 @@ def build_tree_event_data(cfg, kc, chains_by_topo, momenta, spinful_names=(),
         return {k: np.concatenate([o[k] for o in outs_all], axis=0)
                 for k in outs_all[0]}
     momenta = np.asarray(momenta, dtype=float)
+    tree = cfg if hasattr(cfg, "block_orders") \
+        else getattr(cfg, "decay_tree", None)
     if blocks is None:
-        tree = cfg if hasattr(cfg, "block_orders") else getattr(cfg, "decay_tree", None)
         if tree is not None:
             blocks = tree.block_orders()
         else:
@@ -711,20 +744,51 @@ def build_tree_event_data(cfg, kc, chains_by_topo, momenta, spinful_names=(),
         return pwa_event_data_tree(cfg, kc, chains_by_topo, momenta,
                                    spinful_names=spinful_names,
                                    cm_boost=cm_boost)
+    if tree is not None:
+        cp_groups = list(getattr(tree, "cp_groups", ()) or ())
+    else:
+        from .decay_tree import symmetry_factors
+        _, _, _, _, cp_groups = symmetry_factors(
+            (getattr(cfg, "dic", None) or {}).get("data") or {})
+    partner = {}
+    for pair in cp_groups:
+        partner[pair[0]], partner[pair[1]] = pair[1], pair[0]
+    # blocks = [base permutations..., their CP partners...] in the same
+    # order, so CP block i mirrors base block i.
+    seen_cp = False
+    for _, is_cp in blocks:
+        if is_cp:
+            seen_cp = True
+        elif seen_cp:
+            raise ValueError(
+                "build_tree_event_data: `blocks` must list the base "
+                "permutations first and their CP partners after; a "
+                "non-CP block after a CP block cannot be paired")
+    n_base_blocks = sum(1 for _, is_cp in blocks if not is_cp)
     # Boost to CM ONCE; the CP map (conjugate columns + p -> -p) is applied
     # in that frame, matching the legacy order (rest frame first).
     mom0 = _boost_to_cm(np.asarray(momenta, dtype=float)) if cm_boost \
         else np.asarray(momenta, dtype=float)
     outs = []
-    for order, is_cp in blocks:
+    for bi, (order, is_cp) in enumerate(blocks):
         mom_b = mom0[:, list(order)]
         if is_cp:
             # CP: conjugate columns AND reverse the 3-momentum (parity).
             mom_b = np.array(mom_b, dtype=float, copy=True)
             mom_b[:, :, 1:] *= -1.0
-        outs.append(pwa_event_data_tree(cfg, kc, chains_by_topo, mom_b,
-                                        spinful_names=spinful_names,
-                                        cm_boost=False))
+        d = pwa_event_data_tree(cfg, kc, chains_by_topo, mom_b,
+                                spinful_names=spinful_names,
+                                cm_boost=False)
+        if is_cp:
+            # The alignment euler must be the SU(2) image of the BASE block's
+            # frame, not recomputed from the swapped momenta: the latter picks
+            # the other 2*pi branch per event and flips a HALF-INTEGER final's
+            # amplitude by an event-dependent sign (the double cover).
+            d = dict(d)
+            d["angle"] = _cp_alignment_from_base(
+                outs[bi - n_base_blocks]["angle"], d["angle"],
+                spinful_names, partner)
+        outs.append(d)
     return {
         "mass": np.concatenate([d["mass"] for d in outs], axis=1),
         "q": np.concatenate([d["q"] for d in outs], axis=1),

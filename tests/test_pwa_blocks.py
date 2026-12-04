@@ -397,3 +397,161 @@ def test_multiblock_per_wave_config_matches_flat_gram():
                          npw.load_data(data))[0]
         assert (qp - qm) / (2 * eps) == pytest.approx(
             2 * np.asarray(grads["ck"]).real[k], rel=1e-6)
+
+
+def _ppbar_fixture(cp=True):
+    """CP pair: ``B -> R eta, R -> p pbar`` (p/pbar are a cp_particles pair)."""
+    part = {
+        "$top": "B", "$finals": ["p", "pbar", "eta"],
+        "B": {"J": 1, "P": -1, "mass": 5.279},
+        "R": {"J": 1, "P": -1, "mass": 2.2, "width": 0.1, "model": "BWR"},
+        "p": {"J": 0.5, "P": 1, "mass": 0.938, "spins": [-0.5, 0.5]},
+        "pbar": {"J": 0.5, "P": -1, "mass": 0.938,
+                 "spins": [-0.5, 0.5]},
+        "eta": {"J": 0, "P": 1, "mass": 0.548},
+    }
+    data = {"dat_order": ["p", "pbar", "eta"]}
+    if cp:
+        data["cp_particles"] = [["p", "pbar"]]
+    return {"amp_model": "pwa", "data": data,
+            "decay": {"B": [["R", "eta"]], "R": ["p", "pbar"]},
+            "particle": part}
+
+
+def test_cp_pair_exchanges_and_negates():
+    """A ``cp_particles`` PAIR relabels ``lambda_i -> -lambda_{CP(i)}``.
+
+    The momentum columns are swapped (``block_column_orders``), so the
+    helicity slots must be swapped too: negating in place (the self-
+    conjugate map) leaves a ~0.9 residual on a p/pbar pair.  The fill also
+    derives the CP block's alignment columns from the base block's SU(2)
+    image, so the coherent block sum is exact (a fixed -1 absorbed by
+    `g_lsbar`).
+    """
+    from tabpwa import Fitter
+
+    f_cp = Fitter(_ppbar_fixture(True), backend="numpy_pwa", autoload=False)
+    f0 = Fitter(_ppbar_fixture(False), backend="numpy_pwa", autoload=False)
+    base = f0.model.build_single_index()
+    W = int(base["n_wave_base"])
+    P = int(base["n_proj_base"])
+    Mb = np.asarray(base["matrix_angle"])
+    kc = f_cp.kernel_config
+    C = int(kc["n_blocks"])
+
+    st = f_cp.model._helicity_external_states()
+    idx = {s: i for i, s in enumerate(st)}
+    n = len(st[0][1])                               # finals in the leaf tuple
+    partner = [1, 0] + list(range(2, n))            # p <-> pbar
+    exneg = np.array([idx[(lt, tuple(-leaf[partner[i]] for i in range(n)))]
+                      for (lt, leaf) in st])
+    assert np.array_equal(exneg[exneg], np.arange(P))       # involution
+    assert np.array_equal(np.array(f_cp.model._cp_leaf_projection_perm()),
+                          exneg)
+
+    Mcp = _block_cols(kc["matrix_angle"], 1, C, P, W)
+    perm = np.array([exneg[p] * W + k for p in range(P) for k in range(W)])
+    assert np.allclose(Mcp, Mb[:, perm])
+
+    mom = np.asarray(f0.generate_phsp(120, seed=3, momenta=True))
+    cp_mom = mom[:, [1, 0, 2]].copy()
+    cp_mom[:, :, 1:] *= -1.0
+    rng = np.random.default_rng(7)
+    g = rng.normal(size=W) + 1j * rng.normal(size=W)
+    Ab = ((_ka(f0, mom) @ Mb).reshape(-1, P, W) @ g)
+    Ax = ((_ka(f0, cp_mom) @ Mcp).reshape(-1, P, W) @ g)
+    assert np.allclose(np.abs(Ax) ** 2, np.abs(Ab) ** 2,
+                       rtol=1e-10, atol=0.0)
+
+    # end-to-end through the BLOCK-EXPANDED fill (the CP alignment is the
+    # SU(2) image of the base block, not a recompute): the CP block alone
+    # reproduces the base P, and the coherent CP-conserving choice (the
+    # fixed -1 absorbed in the sign of g_lsbar) gives 4x.
+    from tabpwa.numpy_pwa import NumpyPWA
+    from tabpwa.pwa_build import build_tree_event_data, spinful_finals
+
+    tree = f_cp.model.decay_tree
+    chains = {int(tree.topo_index[ch.topo_id()]): ch
+              for _ls, ch in tree.full.get_partial_waves()}
+    full = build_tree_event_data(tree, kc, chains, mom,
+                                 spinful_names=spinful_finals(tree))
+    rows = f0.preprocessor({"momenta": mom,
+                            "weight": np.ones(len(mom)),
+                            "bkg": np.ones(len(mom))})
+    m0 = np.ones(int(np.max(kc["m0_index"])) + 1)
+    g0 = np.ones(int(np.max(kc["g0_index"])) + 1)
+    z = np.zeros(W, complex)
+    P_cp = NumpyPWA(kc).compute(
+        {"ck": np.concatenate([z, g]), "m0": m0, "g0": g0},
+        {"data": full})[2]
+    P_b = NumpyPWA(f0.kernel_config).compute(
+        {"ck": g, "m0": m0, "g0": g0}, {"data": rows})[2]
+    assert np.allclose(P_cp, P_b, rtol=1e-10, atol=0.0)
+    P_both = NumpyPWA(kc).compute(
+        {"ck": np.concatenate([g, -g]), "m0": m0, "g0": g0},
+        {"data": full})[2]
+    assert np.allclose(P_both, 4.0 * P_b, rtol=1e-10, atol=0.0)
+
+
+def test_cp_plus_identical_spinful_is_refused():
+    """The CP relabel must compose the identical permutation; with a
+    spinful final that composed map is not implemented, so refuse rather
+    than relabel with the wrong permutation."""
+    import pytest
+
+    from tabpwa import Fitter
+
+    cfg = _ppbar_fixture(True)
+    cfg["data"]["identical_particles"] = [["p", "pbar"]]
+    with pytest.raises(ValueError, match="not supported"):
+        Fitter(cfg, backend="numpy_pwa", autoload=False)
+
+
+def test_cp_particles_group_must_be_a_pair():
+    import pytest
+
+    from tabpwa.decay_tree import symmetry_factors
+
+    with pytest.raises(ValueError, match="must be a PAIR"):
+        symmetry_factors({"cp_particles": [["a", "b", "c"]]})
+
+
+def test_cp_selfconjugate_alignment_through_the_fill():
+    """The ``shift = 0`` branch (self-conjugate spinful final) through the
+    block-expanded fill: the CP block alone reproduces the base intensity.
+
+    The pair case is covered above; this gates the `conj` alignment for a
+    spinful final that is its own CP partner (the photon).
+    """
+    from tabpwa import Fitter
+    from tabpwa.numpy_pwa import NumpyPWA
+    from tabpwa.pwa_build import build_tree_event_data, spinful_finals
+
+    f = Fitter(_cp_fixture(True, spinful_final=True), backend="numpy_pwa",
+               autoload=False)
+    f0 = Fitter(_cp_fixture(False, spinful_final=True), backend="numpy_pwa",
+                autoload=False)
+    kc = f.kernel_config
+    kb = f0.kernel_config
+    W = int(kc["n_wave"]) // int(kc["n_blocks"])
+    mom = np.asarray(f.generate_phsp(100, seed=2, momenta=True))
+    tree = f.model.decay_tree
+    chains = {int(tree.topo_index[ch.topo_id()]): ch
+              for _ls, ch in tree.full.get_partial_waves()}
+    full = build_tree_event_data(tree, kc, chains, mom,
+                                 spinful_names=spinful_finals(tree))
+    rows = f0.preprocessor({"momenta": mom,
+                            "weight": np.ones(len(mom)),
+                            "bkg": np.ones(len(mom))})
+    m0 = np.ones(int(np.max(kc["m0_index"])) + 1)
+    g0 = np.ones(int(np.max(kc["g0_index"])) + 1)
+    rng = np.random.default_rng(3)
+    g = rng.normal(size=W) + 1j * rng.normal(size=W)
+    P_cp = NumpyPWA(kc).compute(
+        {"ck": np.concatenate([np.zeros(W, complex), g]), "m0": m0, "g0": g0},
+        {"data": full})[2]
+    P_b = NumpyPWA(kb).compute({"ck": g, "m0": m0, "g0": g0},
+                               {"data": rows})[2]
+    # the massless photon's aligned-frame floor is ~1e-8 (not the massive
+    # 1e-15); the CP map itself is exact at the intensity level
+    assert np.allclose(P_cp, P_b, rtol=1e-6, atol=0.0)

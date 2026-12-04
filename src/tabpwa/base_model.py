@@ -719,29 +719,67 @@ class BaseModel:
         return self.build_base_kernel_config()
 
     def _cp_leaf_projection_perm(self):
-        """Projection order of the charge-conjugate block: ``lambda -> -lambda``.
+        """Projection order of the charge-conjugate block.
 
-        The CP block shares the base ``matrix_angle`` except that its projection
-        index is the base projection with every LEAF (final-state) helicity
-        negated and the TOP helicity held fixed.  The top index is the external
-        polarization, not a helicity of the transformed momenta, so the exact
+        A LEAF (final-state) helicity maps to its CP partner and is negated:
+        ``lambda_i -> -lambda_{CP(i)}``.  For a self-conjugate final
+        ``CP(i) = i`` (just the negation — e.g. a photon); for a declared
+        ``cp_particles`` PAIR the two slots are also EXCHANGED, matching the
+        momentum-column swap ``block_column_orders`` applies to the same
+        block.  The TOP helicity is held fixed: it is the external
+        polarization, not a helicity of the transformed momenta, so the
         identity for the ``pwa`` tree is
-        ``A(CP p; c)[sigma[p]] = A(p; s_CP c)[p]`` with ``sigma`` this leaf
-        flip; negating the top as well does NOT satisfy it.  With spin-0 finals
-        ``leaf`` is all-zero and ``sigma`` is the identity (a no-op).  Raises if
-        the states are not closed under the flip (an asymmetric ``spins`` set
-        cannot be CP-relabelled).
+        ``A(CP p; c)[sigma[p]] = A(p; s_CP c)[p]``; negating the top as well
+        does NOT satisfy it.  With spin-0 finals ``leaf`` is all-zero and
+        ``sigma`` is the identity (a no-op).
+
+        This is the projection ORDER.  The CP block's alignment euler
+        columns are additionally derived from the BASE block's columns
+        (:func:`tabpwa.pwa_build._cp_alignment_from_base`), so a
+        half-integer pair has no per-EVENT ``2*pi`` sign from the SU(2)
+        double cover and the coherent block sum is exact (a fixed overall
+        ``-1`` remains, absorbed by the sign of ``g_lsbar``).
+        Raises if the states are not closed under the map (an asymmetric
+        ``spins`` set cannot be CP-relabelled).
         """
+        from .decay_tree import symmetry_factors
+
+        finals = self._final_names()
+        col = {nm: i for i, nm in enumerate(finals)}
+        partner = list(range(len(finals)))
+        _, _, _, id_groups, cp_groups = symmetry_factors(
+            self.dic.get("data") or {})
+        for pair in cp_groups:
+            i, j = col[pair[0]], col[pair[1]]
+            partner[i], partner[j] = j, i
+
         states = self._helicity_external_states()
+        # With identical permutations the CP block's momentum order is
+        # `cp_col ∘ p`, so the physical relabel is -lambda_{p^-1(cp_col[j])}.
+        # That differs from -lambda_{cp_col[j]} only for a slot MOVED by an
+        # identical permutation; spin-0 slots never enter the leaf map, so
+        # refuse exactly the spinful-in-an-identical-group case.
+        if id_groups:
+            from .helicity_angle import to_spin
+            spec = self.dic.get("particle") or {}
+            spinful = {i for i, nm in enumerate(finals)
+                       if to_spin((spec.get(nm) or {}).get("J", 0)) != 0}
+            moved = {col[nm] for g in id_groups for nm in g}
+            if spinful & moved:
+                raise ValueError(
+                    "cp_particles together with identical_particles and a "
+                    "SPINFUL final in an identical group is not supported: "
+                    "the projection relabel must compose the identical "
+                    "permutation (p^-1), which is not implemented")
         idx = {s: i for i, s in enumerate(states)}
         sig = []
         for (lt, leaf) in states:
-            target = (lt, tuple(-x for x in leaf))
+            target = (lt, tuple(-leaf[partner[i]] for i in range(len(leaf))))
             if target not in idx:
                 raise ValueError(
                     "cp_particles: external helicity states are not closed "
-                    "under lambda -> -lambda (leaf helicities); declare "
-                    "symmetric `spins` for every final.")
+                    "under lambda_i -> -lambda_{CP(i)}; declare symmetric "
+                    "`spins` for every final.")
             sig.append(idx[target])
         return sig
 

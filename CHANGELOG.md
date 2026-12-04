@@ -522,9 +522,21 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 ### Fixed
 
 - The charge-conjugate (`cp_particles`) block's `matrix_angle` now applies the
-  `lambda -> -lambda` PROJECTION relabel: its projection column blocks are the
-  base's with every LEAF (final-state) helicity negated and the top index held
-  fixed.  Before, the CP block was a verbatim copy of the base, so its
+  PROJECTION relabel `lambda_i -> -lambda_{CP(i)}`: every LEAF (final-state)
+  helicity is mapped to its CP PARTNER and negated, the top index held fixed.
+  For a self-conjugate final `CP(i) = i` (the negation alone); for a
+  `cp_particles` PAIR the two slots are EXCHANGED as well, matching the
+  momentum-column swap of the same block.  Negating in place (the
+  self-conjugate map) left a ~0.9 residual on a `p pbar` pair.  The CP
+  block's ALIGNMENT euler columns are now derived from the base block's as
+  the SU(2) image `(alpha,beta,gamma) -> (shift-alpha, beta, -gamma)`
+  (`shift = pi` for an exchanged pair, 0 for a self-conjugate final)
+  instead of being recomputed from the swapped momenta — the independent
+  euler extraction picked the other `2*pi` branch on some events, a real
+  sign for a half-integer spin.  The CP block then reproduces the base's
+  per-projection intensity AND the coherent block sum is exact up to a
+  fixed per-wave `s_CP` sign (the caller's CP-conserving relation; for the
+  proton pair it is a uniform `-1`).  Before, the CP block was a verbatim copy of the base, so its
   per-projection amplitude was the base's with the CP couplings rather than the
   CP-conjugate `A(CP p; c)[sigma[p]] = A(p; s_CP c)[p]`.  This is a no-op when
   every final is spin-0 (the leaf tuple is then all-zero).  The couplings stay
