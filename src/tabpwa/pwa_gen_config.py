@@ -43,7 +43,7 @@ Keys
 ``basis_table``   (n_basis, n_interp)          complex  finished basis rows
 ``basis_m_index`` (n_basis,)                   int32    mass column
 ``gamma_matrix``  (n_wave, n_res, n_basis)     float64  block selector
-``angle_k``       (n_angle_basis, n_angle)     int32    cos (0) / sin (1)
+``angle_k``       (n_angle_basis, n_angle)     float64  frequency (half-integers kept)
 ``angle_b``       (n_angle_basis, n_angle)     float64  phase offset
 ``angle_index``   (n_angle_basis,)             int32    event angle column
 ``matrix_angle``  (n_angle_basis, n_proj·n_wave) complex, p-major
@@ -202,20 +202,14 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
     states = model._helicity_external_states()
     P = len(states)
 
-    # `pwa_gen` reuses ONE angular formula per base wave for every block, so
-    # a CP block is the base formula on conjugated momenta.  That is correct
-    # only when EVERY final is spin-0, where the CP projection relabel
-    # (`lambda_i -> -lambda_{CP(i)}`, applied to every leaf) is the identity.
-    # A spinful final — self-conjugate included, its helicity is negated —
-    # needs the relabel, which this flat path does not apply.  Refuse rather
-    # than silently producing a non-conjugate block (`amp_model: pwa`).
-    if model.decay_tree.n_cp > 1:
-        from tabpwa.pwa_build import spinful_finals
-        if spinful_finals(model.decay_tree):
-            raise ValueError(
-                "pwa_gen: cp_particles with a SPINFUL final is not "
-                "implemented (the flat angular matrix is block-invariant); "
-                "use `amp_model: pwa` for this process")
+    # A CP block's angular formula is the base's with the PROJECTION
+    # relabelled (`lambda_i -> -lambda_{CP(i)}`, the same map the `pwa` model
+    # applies), evaluated on the CP block's own event columns.  The flat
+    # builder changes only the denominator basis, so this is the one angular
+    # difference between the blocks.
+    _blocks = model.decay_tree.block_orders()
+    cp_sig = (model._cp_leaf_projection_perm()
+              if any(is_cp for _o, is_cp in _blocks) else None)
 
     mass_grid, m_min, m_delta = model.gamma_grid(n_interp)
     q_lo, q_hi = model.get_max_q_range()
@@ -258,7 +252,7 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
     # `DecayTree.block_orders()` is the single source of the block list; its
     # order (all permutations, then their CP copies) matches `get_ck_map`'s
     # (cp-outer, perm-inner), so block `b` is ck block `b`.
-    blocks = model.decay_tree.block_orders()
+    blocks = _blocks
     n_blocks = len(blocks)
     if n_blocks > 1:
         base_expansion = expansion
@@ -306,18 +300,21 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
     # key uses the BLOCK-REBASED column, so a CP block gets its own rows: its
     # data columns are the conjugated ones, a different function of the event.
     #
-    # The formula itself is block-INVARIANT: `_wave_angle_terms` depends only
-    # on (chain, ls, projection), and a CP block is the same chain evaluated
-    # on conjugated momenta (the CP transform is applied to the DATA, in
-    # `build_tree_event_data`, not to the formula).
+    # A CP block uses the SAME chain with the CP-relabelled projection
+    # (`lambda_i -> -lambda_{CP(i)}`, see `states[cp_sig[p]]` below) and the
+    # conjugated event band from `build_tree_event_data`; spin-0 blocks are
+    # unchanged (the relabel is the identity).
     angle_terms = {}
     wave_topo = []
     for k, (blk, base, _combo) in enumerate(expansion):
         ls, chain = waves[base]
         col_base = blk * a_blk_stride + topo_id[chain.topo_id()]
         wave_topo.append(col_base)
+        is_cp = blocks[blk][1]
         for p in range(P):
-            angle_terms[(k, p)] = model._wave_angle_terms(chain, ls, states[p])
+            st = states[cp_sig[p]] if (is_cp and cp_sig is not None) \
+                else states[p]
+            angle_terms[(k, p)] = model._wave_angle_terms(chain, ls, st)
 
     basis_pos, angle_k, angle_b = {}, [], []
     for k in range(n_wave):
@@ -433,7 +430,10 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
         "basis_key": list(seen),
         "den_names": basis_name,
         "gamma_matrix": gamma_matrix,
-        "angle_k": np.array(angle_k, np.int32),
+        # float64, NOT int32: a spin-1/2 final's alignment uses HALF-INTEGER
+        # frequencies; casting to int silently turned 0.5 into 0 and changed
+        # the aligned angular factor (the CP/base coherent sum then broke).
+        "angle_k": np.array(angle_k, np.float64),
         "angle_b": np.array(angle_b, np.float64),
         "angle_index": angle_index,
         "matrix_angle": matrix_angle,

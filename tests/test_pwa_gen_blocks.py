@@ -22,9 +22,9 @@ Gates:
 4. all three backends agree with ``numpy_flat`` on ``Q``/``P``/gradients;
 5. ``(P, dck)``-vs-central-differences: the block expansion must not disturb
    the analytic gradients;
-6. a `cp_particles` config with ANY spinful final is REFUSED (the flat
-   angular matrix is block-invariant; the CP projection relabel is not
-   applied), while spin-0 CP still builds.
+6. a spinful `cp_particles` pair is the base's conjugate: the CP block alone
+   gives the base `P` and the coherent CP-conserving choice gives `4·P`
+   (`angle_k` keeps its half-integer frequencies).
 
 Test data stays INSIDE both interpolation grids.
 """
@@ -414,23 +414,49 @@ def test_dck_matches_central_differences(cfg):
     be.free()
 
 
-def test_spinful_cp_is_refused():
-    """``pwa_gen`` reuses one angular formula per base wave, so a spinful CP
-    block cannot be the conjugate of its base without the projection relabel
-    (not implemented).  Refuse rather than silently produce a wrong block."""
-    cfg = {
-        "amp_model": "pwa_gen", "defaults": {"n_interp": 2000},
-        "data": {"dat_order": ["p", "pbar", "eta"],
-                 "cp_particles": [["p", "pbar"]]},
-        "decay": {"J": [["R", "eta"]], "R": ["p", "pbar"]},
-        "particle": {
-            "$top": "J", "$finals": ["p", "pbar", "eta"],
-            "J": {"J": 1, "P": -1, "mass": 3.0968},
-            "R": {"J": 1, "P": -1, "mass": 0.8, "width": 0.15},
-            "p": {"J": 0.5, "P": 1, "mass": 0.938,
-                  "spins": [-0.5, 0.5]},
-            "pbar": {"J": 0.5, "P": -1, "mass": 0.938,
-                     "spins": [-0.5, 0.5]},
-            "eta": {"J": 0, "P": 1, "mass": 0.548}}}
-    with pytest.raises(ValueError, match="SPINFUL"):
-        Fitter(cfg, backend="numpy_flat", autoload=False)
+def test_spinful_cp_matches_the_pwa_amplitude():
+    """A spinful ``cp_particles`` pair: the CP block is the base's conjugate.
+
+    ``pwa_gen`` changes only the denominator basis, so the CP block's angular
+    terms are the base's with the projection relabel
+    (``lambda_i -> -lambda_{CP(i)}``) and ``angle_k`` must keep the
+    half-integer frequencies (an int32 cast used to turn 0.5 into 0, which
+    broke the coherent sum while leaving the base ``P`` unchanged).
+    """
+    def cfg(cp):
+        return {
+            "amp_model": "pwa_gen", "defaults": {"n_interp": 2000},
+            "data": {"dat_order": ["p", "pbar", "eta"],
+                     **({"cp_particles": [["p", "pbar"]]} if cp else {})},
+            "decay": {"J": [["R", "eta"]], "R": ["p", "pbar"]},
+            "particle": {
+                "$top": "J", "$finals": ["p", "pbar", "eta"],
+                "J": {"J": 1, "P": -1, "mass": 3.0968},
+                "R": {"J": 1, "P": -1, "mass": 0.8, "width": 0.15},
+                "p": {"J": 0.5, "P": 1, "mass": 0.938,
+                      "spins": [-0.5, 0.5]},
+                "pbar": {"J": 0.5, "P": -1, "mass": 0.938,
+                         "spins": [-0.5, 0.5]},
+                "eta": {"J": 0, "P": 1, "mass": 0.548}}}
+
+    def setup(cp):
+        f = Fitter(cfg(cp), backend="numpy_flat", autoload=False)
+        kc = f.kernel_config
+        mom = np.asarray(f.generate_phsp(150, seed=3, momenta=True))
+        d = f.preprocessor({"momenta": mom, "weight": np.ones(len(mom)),
+                            "bkg": np.ones(len(mom))})
+        h = f.backend.load_data(d)
+        W = len(f.model.get_ck_map()) // int(kc.get("n_blocks", 1))
+        coeff = np.ones(int(np.asarray(kc["basis_table"]).shape[0]))
+        return W, lambda c: np.asarray(
+            f.backend.compute({"ck": c, "coeff": coeff}, h)[2])
+
+    W, P_base = setup(False)
+    _, P_cp = setup(True)
+    rng = np.random.RandomState(5)
+    g = rng.normal(size=W) + 1j * rng.normal(size=W)
+    z = np.zeros(W, complex)
+    Pb = P_base(g)
+    assert np.allclose(P_cp(np.concatenate([z, g])), Pb, rtol=1e-10, atol=0)
+    assert np.allclose(P_cp(np.concatenate([g, -g])), 4.0 * Pb,
+                       rtol=1e-10, atol=0)

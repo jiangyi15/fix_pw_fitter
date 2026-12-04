@@ -345,6 +345,9 @@ def test_the_skip_factor_is_numerically_the_one_twin():
 
 
 # ── no regression: the existing kernel configs are byte-identical ─────
+# NOTE: `angle_k` for the `pwa_gen` fixtures moved when its dtype became
+# float64 (half-integer frequencies are now kept); for these spin-0 configs
+# the VALUES are unchanged — only the array dtype changed.
 
 KC_BEFORE = {
     'tests/config_pwa.yml': {
@@ -385,7 +388,7 @@ KC_BEFORE = {
     'tests/config_pwa_gen.yml': {
         'angle_b': 'f39f733d6c9bd617',
         'angle_index': 'de47c9b27eb8d300',
-        'angle_k': 'ef06b25337a7908e',
+        'angle_k': 'a1e13cb580b338c9',
         'basis_key': '47ac873a6869b245',
         'basis_kind': 'ad5dc1478de06a4c',
         'basis_m_index': '15ec7bf0b50732b4',
@@ -415,7 +418,7 @@ KC_BEFORE = {
     'tests/config_pwa_gen_km.yml': {
         'angle_b': 'f39f733d6c9bd617',
         'angle_index': 'de47c9b27eb8d300',
-        'angle_k': 'ef06b25337a7908e',
+        'angle_k': 'a1e13cb580b338c9',
         'basis_key': '9010637893d81947',
         'basis_kind': 'e528f4309e1413e6',
         'basis_m_index': 'de47c9b27eb8d300',

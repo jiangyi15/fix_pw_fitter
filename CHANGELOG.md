@@ -299,16 +299,6 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
-- **`pwa_gen` refuses `cp_particles` with a SPINFUL final.**  Its flat
-  angular matrix is built once per base wave and reused for every block, so
-  a CP block is the base formula on conjugated momenta — correct only when
-  EVERY final is spin-0, where the CP projection relabel
-  `lambda_i -> -lambda_{CP(i)}` is the identity (the existing `pwa_gen`
-  fixtures).  With a spinful final — self-conjugate included, its helicity is
-  negated — the block would silently NOT be the conjugate of its base, so the
-  builder now raises (`pwa_gen: cp_particles with a SPINFUL final is not
-  implemented`); the `pwa` model handles that case.  No existing config
-  changes.
 - **Spinful finals ALWAYS take the aligned path.**  The single-active-
   topology exception is gone: `need_align` is now `bool(spinful finals)` in
   both the angular-term builder and the event-row builder, so the two can
@@ -531,6 +521,17 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Fixed
 
+- **`pwa_gen` stored `angle_k` as `int32`, truncating half-integer
+  frequencies** (a spin-1/2 final's alignment `0.5 -> 0`).  The base `P`
+  still matched, but a `cp_particles` block's coherent sum with the base did
+  not.  `angle_k` is now `float64`, and a CP block's angular terms use the
+  same projection relabel as the `pwa` model
+  (`lambda_i -> -lambda_{CP(i)}`, on the block's own event columns), so a
+  spinful pair gives the base `P` for the CP block alone and `4·P` for the
+  CP-conserving coherent choice.  Spin-0 results are unchanged; the composed
+  `identical+CP` spinful case is still refused by the shared CP projection
+  map (`base_model._cp_leaf_projection_perm`), because the base blocks do not
+  carry the identical permutation's label map.
 - The charge-conjugate (`cp_particles`) block's `matrix_angle` now applies the
   PROJECTION relabel `lambda_i -> -lambda_{CP(i)}`: every LEAF (final-state)
   helicity is mapped to its CP PARTNER and negated, the top index held fixed.
