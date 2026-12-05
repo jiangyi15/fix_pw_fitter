@@ -912,8 +912,8 @@ class DecayTree:
 
         Everything is computed HERE from ``identical_particles`` /
         ``cp_particles`` + the particle spins: the momentum order, the
-        projection STATE index map (``p^-1`` base / ``p^-1 ∘ CP`` CP, leaf
-        negated), and the exchange sign ``(-1)^(2s·parity(p))`` (integer
+        projection STATE index map (the SAME permutation as the momentum
+        order: ``p`` base / ``c∘p`` CP, leaf negated), and the exchange sign ``(-1)^(2s·parity(p))`` (integer
         spin +1, half-integer ``(-1)^parity``).  The model only applies the
         state indices/sign to its `matrix_angle`.
         """
@@ -927,20 +927,23 @@ class DecayTree:
         spins = [to_spin((spec.get(nm) or {}).get("J", 0))
                  for nm in self.finals]
 
-        # A non-identity identical permutation + CP with a spinful final is
-        # not reducible to this state map (the permuted block's vertex /
-        # alignment frames differ; measured 1.50-4.0 vs 4P).  Refuse rather
-        # than emit a silently non-conjugate block.
+        # A moved SELF-CONJUGATE spinful final is still only
+        # intensity-conjugate under CP: the pre-existing self-conjugate CP
+        # phase (measured 3.943 vs 4 even at n_perm=1) is a separate
+        # limitation, so refuse that case.  A CP PAIR (cp_col[j] != j) is a
+        # true conjugation and is supported, moved included.
         if cp_col is not None and self.identical_groups:
-            spinful = {i for i, nm in enumerate(self.finals)
-                       if spins[i] != 0}
-            moved = {idx_of[nm]
-                     for g in self.identical_groups for nm in g}
-            if spinful & moved:
+            bad = {idx_of[nm]
+                   for g in self.identical_groups if len(g) >= 2
+                   for nm in g
+                   if spins[idx_of[nm]] != 0
+                   and cp_col[idx_of[nm]] == idx_of[nm]}
+            if bad:
                 raise ValueError(
-                    "cp_particles together with identical_particles and a "
-                    "SPINFUL final in an identical group is not supported: "
-                    "the permuted block's frames are not the pure label map")
+                    "cp_particles with a SELF-CONJUGATE spinful final moved "
+                    "by an identical permutation is not supported (the "
+                    "self-conjugate CP phase is only intensity-conjugate); "
+                    "a cp_particles pair is supported")
 
         def _parity(p, cols):
             seen = set()
@@ -982,13 +985,14 @@ class DecayTree:
 
         base_blocks, cp_blocks = [], []
         for p in perms:
-            pinv = inverted_permutation(p)
             sg = _sign(p)
-            base_blocks.append((p, False, _state_map(pinv, False), sg))
+            # RULE: swap the momentum columns and the helicity slots by the
+            # SAME permutation; a negative (CP) momentum also negates the
+            # helicity.  The block's `order` is that permutation.
+            base_blocks.append((p, False, _state_map(p, False), sg))
             if cp_col is not None:
-                cp_blocks.append((compose_perm(cp_col, p), True,
-                                  _state_map(compose_perm(pinv, cp_col),
-                                             True), sg))
+                order = compose_perm(cp_col, p)
+                cp_blocks.append((order, True, _state_map(order, True), sg))
         return base_blocks + cp_blocks
 
     # -- display (particle / decay-chain labels) -------------------------

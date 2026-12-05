@@ -674,7 +674,7 @@ def _cp_alignment_from_base(base_angle, cp_angle, spinful_names, finals,
 
     The CP block paired with base permutation *p* has momentum order
     ``cp_col ∘ p``; the CP frame of slot *j* is the base slot
-    ``src = p^-1(cp_col[j])``, conjugated
+    ``src = p^-1(cp_col[p[j]])``, conjugated
     ``(alpha,beta,gamma) -> (shift-alpha, beta, -gamma)`` with
     ``shift = pi`` when CP exchanges the slot and 0 for a self-conjugate
     final.  The identical permutation *p* and the CP map are composed ONCE;
@@ -691,14 +691,10 @@ def _cp_alignment_from_base(base_angle, cp_angle, spinful_names, finals,
     out = np.array(cp_angle, dtype=float, copy=True)
     for f, nm in enumerate(spinful_names):
         j = jcol[nm]
-        if p[j] != j:
-            # The tree's composed-map guard refuses this config; keep the
-            # invariant local so a future relaxation cannot silently
-            # mis-pair the alignment.
-            raise ValueError(
-                "cp_particles: identical permutation moves a spinful slot "
-                "in the alignment")
-        src_final = p_inv[cp_col[j]]
+        # Momentum-matched source: CP block slot j carries −q_{c[p[j]]};
+        # the paired base block p holds that momentum in slot
+        # p^-1(c[p[j]]).
+        src_final = p_inv[cp_col[p[j]]]
         src_name = finals[src_final]
         if src_name not in pos:
             raise ValueError(
@@ -706,7 +702,7 @@ def _cp_alignment_from_base(base_angle, cp_angle, spinful_names, finals,
                 "has no alignment column; both members of a CP pair must "
                 "carry the same (spinful) alignment")
         src = pos[src_name]
-        shift = 0.0 if cp_col[j] == j else np.pi
+        shift = 0.0 if cp_col[p[j]] == p[j] else np.pi
         d0, s0 = nb + 3 * f, nb + 3 * src
         out[:, :, d0] = shift - base_angle[:, :, s0]
         out[:, :, d0 + 1] = base_angle[:, :, s0 + 1]

@@ -493,19 +493,42 @@ def test_cp_pair_exchanges_and_negates():
     assert np.allclose(P_both, 4.0 * P_b, rtol=1e-10, atol=0.0)
 
 
-def test_cp_plus_identical_spinful_is_refused():
-    """The `(perm, sign)` composition is computed for every block, but a
-    spinful final moved by an identical permutation is not reducible to it
-    (the permuted block's frames differ from the label map).  Refuse rather
-    than emit a non-conjugate block."""
-    import pytest
-
+def test_cp_plus_identical_spinful_pair_is_conjugate():
+    """A spinful CP PAIR moved by an identical permutation is supported:
+    the helicity slots are swapped by the SAME permutation as the momenta
+    and negated for the CP momentum, so each CP block is the base's
+    conjugate (`[g_i, -g_i] = 4P`) — this exercises the composed alignment
+    `p != id`."""
     from tabpwa import Fitter
 
     cfg = _ppbar_fixture(True)
     cfg["data"]["identical_particles"] = [["p", "pbar"]]
-    with pytest.raises(ValueError, match="not supported"):
-        Fitter(cfg, backend="numpy_pwa", autoload=False)
+    f = Fitter(cfg, backend="numpy_pwa", autoload=False)
+    kc = f.kernel_config
+    nb, nw = int(kc["n_blocks"]), int(kc["n_wave"])
+    W = nw // nb
+    mom = np.asarray(f.generate_phsp(100, seed=3, momenta=True))
+    d = f.preprocessor({"momenta": mom, "weight": np.ones(len(mom)),
+                        "bkg": np.ones(len(mom))})
+    h = f.backend.load_data(d)
+    m0 = np.ones(int(np.max(kc["m0_index"])) + 1)
+    g0 = np.ones(int(np.max(kc["g0_index"])) + 1)
+    rng = np.random.RandomState(5)
+    g = rng.normal(size=W) + 1j * rng.normal(size=W)
+
+    def P(blocks):
+        ck = np.zeros(nw, complex)
+        for b, val in blocks:
+            ck[b * W:(b + 1) * W] = val
+        return np.asarray(f.backend.compute(
+            {"ck": ck, "m0": m0, "g0": g0}, h)[2])
+
+    for i in range(nb // 2):
+        Pb = P([(i, g)])
+        Pc = P([(nb // 2 + i, g)])
+        assert np.allclose(Pc, Pb, rtol=1e-10, atol=0.0)
+        assert np.allclose(P([(i, g), (nb // 2 + i, -g)]), 4.0 * Pb,
+                           rtol=1e-10, atol=0.0)
 
 def test_cp_particles_group_must_be_a_pair():
     import pytest

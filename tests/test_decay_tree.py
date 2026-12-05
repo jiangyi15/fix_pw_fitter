@@ -141,3 +141,62 @@ def test_permutation_helpers_inverse_and_compose_direction():
     assert inv == (2, 0, 1)
     assert compose_perm(p, inv) == (0, 1, 2)
     assert compose_perm(inv, p) == (0, 1, 2)
+
+
+def _four_body_cfg(identical, cp, photons=False):
+    part = {
+        "$top": "J", "$finals": ["a", "b", "c", "d"],
+        "J": {"J": 1, "P": -1, "mass": 5.0},
+        "R1": {"J": 1, "P": -1, "mass": 2.0, "width": 0.2,
+               "model": "BWR"},
+        "R2": {"J": 1, "P": -1, "mass": 2.0, "width": 0.2,
+               "model": "BWR"},
+        "a": {"J": 1 if photons else 0.5, "P": 1, "mass": 0.5,
+              **({"spins": [-1, 1]} if photons else {"spins": [-0.5, 0.5]})},
+        "b": {"J": 1 if photons else 0.5, "P": 1, "mass": 0.5,
+              **({"spins": [-1, 1]} if photons else {"spins": [-0.5, 0.5]})},
+        "c": {"J": 0.5, "P": -1, "mass": 0.5, "spins": [-0.5, 0.5]},
+        "d": {"J": 0.5, "P": -1, "mass": 0.5, "spins": [-0.5, 0.5]},
+    }
+    return {"amp_model": "pwa",
+            "data": {"dat_order": ["a", "b", "c", "d"],
+                     **({"identical_particles": identical} if identical else {}),
+                     **({"cp_particles": cp} if cp else {})},
+            "decay": {"J": [["R1", "R2"]], "R1": ["a", "b"],
+                      "R2": ["c", "d"]},
+            "particle": part}
+
+
+def test_composed_block_projection_is_the_same_swap():
+    """Every block's helicity slot map is the SAME permutation as its
+    momentum order (`p` base, `c∘p` CP), leaf negated for CP.
+
+    Recomputed independently from `external_states()` on a non-commuting
+    spinful declaration (identical within groups, CP across them).
+    """
+    from tabpwa.amp_model import build_amplitude_model
+
+    cfg = _four_body_cfg([["a", "b"], ["c", "d"]],
+                         [["a", "c"], ["b", "d"]])
+    tree = build_amplitude_model(cfg).decay_tree
+    states = tree.external_states()
+    idx = {st: i for i, st in enumerate(states)}
+    trans = tree.block_transformations()
+    assert len(trans) == 8
+    for order, is_cp, sig, _sign in trans:
+        for i, (lt, leaf) in enumerate(states):
+            tgt = tuple((-leaf[order[k]] if is_cp else leaf[order[k]])
+                        for k in range(len(leaf)))
+            assert sig[i] == idx[(lt, tgt)], (order, is_cp, i)
+
+
+def test_moved_self_conjugate_spinful_is_refused():
+    """A moved SELF-CONJUGATE spinful final (two identical photons under a
+    separate CP pair) is still only intensity-conjugate; refuse it."""
+    import pytest
+
+    from tabpwa.amp_model import build_amplitude_model
+
+    cfg = _four_body_cfg([["a", "b"]], [["c", "d"]], photons=True)
+    with pytest.raises(ValueError, match="SELF-CONJUGATE"):
+        build_amplitude_model(cfg).decay_tree.block_transformations()
