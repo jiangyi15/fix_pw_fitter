@@ -667,31 +667,46 @@ def block_orders(finals, data):
     return block_column_orders(finals, id_groups, cp_groups)
 
 
-def _cp_alignment_from_base(base_angle, cp_angle, spinful_names, partner):
+def _cp_alignment_from_base(base_angle, cp_angle, spinful_names, finals,
+                            cp_col, p):
     """Replace a CP block's alignment euler columns with the SU(2) image of
     the BASE block's columns.
 
-    The CP frame of slot *f* is the frame of its CP PARTNER, conjugated:
-    ``(alpha, beta, gamma) -> (shift - alpha, beta, -gamma)`` with
-    ``shift = pi`` when the pair is EXCHANGED (two different slots) and ``0``
-    for a self-conjugate final.  Deriving it from the base (rather than
-    recomputing from the swapped momenta) fixes the representative: the
-    independent euler extraction picks the other ``2*pi`` branch on some
-    events, which is a real amplitude sign for a half-integer spin.
+    The CP block paired with base permutation *p* has momentum order
+    ``cp_col ∘ p``; the CP frame of slot *j* is the base slot
+    ``src = p^-1(cp_col[j])``, conjugated
+    ``(alpha,beta,gamma) -> (shift-alpha, beta, -gamma)`` with
+    ``shift = pi`` when CP exchanges the slot and 0 for a self-conjugate
+    final.  The identical permutation *p* and the CP map are composed ONCE;
+    deriving from the base (instead of recomputing from swapped momenta)
+    fixes the SU(2) 2*pi branch.
     """
+    from .decay_tree import inverted_permutation
+
     n_align = 3 * len(spinful_names)
     nb = cp_angle.shape[-1] - n_align
     pos = {nm: i for i, nm in enumerate(spinful_names)}
+    jcol = {nm: i for i, nm in enumerate(finals)}
+    p_inv = inverted_permutation(p)
     out = np.array(cp_angle, dtype=float, copy=True)
     for f, nm in enumerate(spinful_names):
-        pnm = partner.get(nm, nm)
-        if pnm != nm and pnm not in pos:
+        j = jcol[nm]
+        if p[j] != j:
+            # The tree's composed-map guard refuses this config; keep the
+            # invariant local so a future relaxation cannot silently
+            # mis-pair the alignment.
             raise ValueError(
-                f"cp_particles: CP partner {pnm!r} of {nm!r} has no "
-                "alignment column; both members of a CP pair must carry "
-                "the same (spinful) alignment")
-        src = pos[pnm] if pnm != nm else f
-        shift = 0.0 if pnm == nm else np.pi
+                "cp_particles: identical permutation moves a spinful slot "
+                "in the alignment")
+        src_final = p_inv[cp_col[j]]
+        src_name = finals[src_final]
+        if src_name not in pos:
+            raise ValueError(
+                f"cp_particles: base slot {src_name!r} paired with {nm!r} "
+                "has no alignment column; both members of a CP pair must "
+                "carry the same (spinful) alignment")
+        src = pos[src_name]
+        shift = 0.0 if cp_col[j] == j else np.pi
         d0, s0 = nb + 3 * f, nb + 3 * src
         out[:, :, d0] = shift - base_angle[:, :, s0]
         out[:, :, d0 + 1] = base_angle[:, :, s0 + 1]
@@ -745,14 +760,16 @@ def build_tree_event_data(cfg, kc, chains_by_topo, momenta, spinful_names=(),
                                    spinful_names=spinful_names,
                                    cm_boost=cm_boost)
     if tree is not None:
+        id_groups = list(getattr(tree, "identical_groups", ()) or ())
         cp_groups = list(getattr(tree, "cp_groups", ()) or ())
+        finals = list(getattr(tree, "finals", ()) or ())
     else:
         from .decay_tree import symmetry_factors
-        _, _, _, _, cp_groups = symmetry_factors(
+        _, _, _, id_groups, cp_groups = symmetry_factors(
             (getattr(cfg, "dic", None) or {}).get("data") or {})
-    partner = {}
-    for pair in cp_groups:
-        partner[pair[0]], partner[pair[1]] = pair[1], pair[0]
+        finals = list(getattr(cfg, "finals", ()) or ())
+    from .decay_tree import block_permutations
+    _, cp_col = block_permutations(finals, id_groups, cp_groups)
     # blocks = [base permutations..., their CP partners...] in the same
     # order, so CP block i mirrors base block i.
     seen_cp = False
@@ -785,9 +802,10 @@ def build_tree_event_data(cfg, kc, chains_by_topo, momenta, spinful_names=(),
             # the other 2*pi branch per event and flips a HALF-INTEGER final's
             # amplitude by an event-dependent sign (the double cover).
             d = dict(d)
+            p = blocks[bi - n_base_blocks][0]
             d["angle"] = _cp_alignment_from_base(
                 outs[bi - n_base_blocks]["angle"], d["angle"],
-                spinful_names, partner)
+                spinful_names, finals, cp_col, p)
         outs.append(d)
     return {
         "mass": np.concatenate([d["mass"] for d in outs], axis=1),

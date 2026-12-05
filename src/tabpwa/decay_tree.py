@@ -759,39 +759,70 @@ def symmetry_factors(data_spec):
     return n_perm, n_cp, n_perm * n_cp, id_groups, cp_groups
 
 
+def identical_permutations(n_finals, id_groups=()):
+    """Base-row column permutations ``p`` (destination -> source column).
+
+    Each group of ``g`` identical finals contributes its ``g!`` permutations.
+    """
+    group_cols = [[int(c) for c in grp] for grp in (id_groups or [])]
+    n = int(n_finals)
+    if not group_cols:
+        return [tuple(range(n))]
+    perms = []
+    for combo in itertools.product(*[list(itertools.permutations(c))
+                                     for c in group_cols]):
+        order = list(range(n))
+        for cols, perm in zip(group_cols, combo):
+            for dst, src in zip(cols, perm):
+                order[dst] = src
+        perms.append(tuple(order))
+    return perms
+
+
+def cp_column_map(n_finals, cp_groups=()):
+    """The CP column map ``c`` (destination -> CP-partner column), or None."""
+    if not cp_groups:
+        return None
+    c = list(range(int(n_finals)))
+    for pair in cp_groups:
+        a, b = int(pair[0]), int(pair[1])
+        c[a], c[b] = b, a
+    return tuple(c)
+
+
+def compose_perm(outer, inner):
+    """``(outer . inner)[i] = outer[inner[i]]`` (inner applied first)."""
+    return tuple(outer[inner[i]] for i in range(len(inner)))
+
+
+def inverted_permutation(p):
+    """Inverse of a permutation given as ``p[destination] = source``."""
+    inv = [0] * len(p)
+    for dst, src in enumerate(p):
+        inv[src] = dst
+    return tuple(inv)
+
+
+def block_permutations(finals, id_groups=(), cp_groups=()):
+    """``(perms, cp_col)``: identical permutations (column indices) and CP map."""
+    idx = {f: j for j, f in enumerate(finals)}
+    id_cols = [[idx[g] for g in grp] for grp in (id_groups or [])]
+    cp_cols = [[idx[g] for g in grp] for grp in (cp_groups or [])]
+    return (identical_permutations(len(finals), id_cols),
+            cp_column_map(len(finals), cp_cols))
+
+
 def block_column_orders(finals, id_groups=(), cp_groups=()):
     """Column orders for the identical permutations x CP blocks.
 
-    Returns ``[(order, is_cp), ...]``: ``momenta[:, order]`` gives that
-    block's configuration; ``is_cp`` marks a CP block (conjugate columns +
-    reversed 3-momentum).  Order is arbitrary (all blocks share one ``ck``).
+    ``[(order, is_cp), ...]``: ``momenta[:, order]`` gives that block's
+    configuration; base permutations first, then their CP copies (same
+    order), so ``blocks[n_perm + i]`` is the CP copy of ``blocks[i]``.
     """
-    idx = {f: j for j, f in enumerate(finals)}
-    n = len(finals)
-    group_cols = [[idx[g] for g in grp] for grp in (id_groups or [])]
-    if group_cols:
-        perms = []
-        for combo in itertools.product(*[list(itertools.permutations(c))
-                                         for c in group_cols]):
-            order = list(range(n))
-            for cols, perm in zip(group_cols, combo):
-                for dst, src in zip(cols, perm):
-                    order[dst] = src
-            perms.append(tuple(order))
-    else:
-        perms = [tuple(range(n))]
-
-    cp_col = None
-    if cp_groups:
-        cp_col = list(range(n))
-        for pair in cp_groups:
-            ia, ib = idx[pair[0]], idx[pair[1]]
-            cp_col[ia], cp_col[ib] = ib, ia
-
+    perms, cp_col = block_permutations(finals, id_groups, cp_groups)
     blocks = [(p, False) for p in perms]
     if cp_col is not None:
-        for p in perms:
-            blocks.append((tuple(cp_col[p[i]] for i in range(n)), True))
+        blocks += [(compose_perm(cp_col, p), True) for p in perms]
     return blocks
 
 
@@ -845,6 +876,120 @@ class DecayTree:
         """``[(column order, is_cp), ...]`` for the declared blocks."""
         return block_column_orders(self.finals, self.identical_groups,
                                    self.cp_groups)
+
+    def external_states(self, helicity=True):
+        """``[(top_helicity, leaf_helicities), ...]`` from the particle spec.
+
+        A tree fact: the top/final spins (or an explicit ``spins:`` set) fix
+        the projection states.  ``helicity=False`` collapses the top to 0
+        (the non-helicity formula mode) but keeps the finals' spins.
+        """
+        from .helicity_angle import to_spin
+
+        def states(J):
+            J = to_spin(J)
+            return [to_spin(-J + k) for k in range(int(2 * J) + 1)]
+
+        spec = self.particle_spec
+        top = spec.get(self.top, {})
+        if not helicity:
+            tops = [0]
+        else:
+            sp = top.get("spins")
+            tops = ([to_spin(x) for x in sp] if sp is not None
+                    else states(top.get("J", 0)))
+        per_fin = []
+        for nm in self.finals:
+            d = spec.get(nm, {})
+            sp = d.get("spins")
+            per_fin.append([to_spin(x) for x in sp] if sp is not None
+                           else states(d.get("J", 0)))
+        return [(lt, tuple(leaf))
+                for lt in tops for leaf in itertools.product(*per_fin)]
+
+    def block_transformations(self, helicity=True):
+        """``[(order, is_cp, state_idx, sign), ...]`` per block.
+
+        Everything is computed HERE from ``identical_particles`` /
+        ``cp_particles`` + the particle spins: the momentum order, the
+        projection STATE index map (``p^-1`` base / ``p^-1 ∘ CP`` CP, leaf
+        negated), and the exchange sign ``(-1)^(2s·parity(p))`` (integer
+        spin +1, half-integer ``(-1)^parity``).  The model only applies the
+        state indices/sign to its `matrix_angle`.
+        """
+        from .helicity_angle import to_spin
+
+        perms, cp_col = block_permutations(self.finals, self.identical_groups,
+                                           self.cp_groups)
+        idx_of = {nm: i for i, nm in enumerate(self.finals)}
+
+        spec = self.particle_spec
+        spins = [to_spin((spec.get(nm) or {}).get("J", 0))
+                 for nm in self.finals]
+
+        # A non-identity identical permutation + CP with a spinful final is
+        # not reducible to this state map (the permuted block's vertex /
+        # alignment frames differ; measured 1.50-4.0 vs 4P).  Refuse rather
+        # than emit a silently non-conjugate block.
+        if cp_col is not None and self.identical_groups:
+            spinful = {i for i, nm in enumerate(self.finals)
+                       if spins[i] != 0}
+            moved = {idx_of[nm]
+                     for g in self.identical_groups for nm in g}
+            if spinful & moved:
+                raise ValueError(
+                    "cp_particles together with identical_particles and a "
+                    "SPINFUL final in an identical group is not supported: "
+                    "the permuted block's frames are not the pure label map")
+
+        def _parity(p, cols):
+            seen = set()
+            par = 0
+            for c in cols:
+                if c in seen:
+                    continue
+                j, length = c, 0
+                while j not in seen:
+                    seen.add(j)
+                    j = p[j]
+                    length += 1
+                par ^= (length - 1) & 1
+            return par
+
+        def _sign(p):
+            sg = 1
+            for g in self.identical_groups:
+                cols = [idx_of[nm] for nm in g]
+                if (2 * spins[cols[0]]) % 2 == 1 and _parity(p, cols):
+                    sg = -sg
+            return sg
+
+        states = self.external_states(helicity)
+        idx = {st: i for i, st in enumerate(states)}
+
+        def _state_map(slot, neg):
+            out = []
+            for (lt, leaf) in states:
+                tgt = tuple((-leaf[slot[i]] if neg else leaf[slot[i]])
+                            for i in range(len(leaf)))
+                if (lt, tgt) not in idx:
+                    raise ValueError(
+                        "cp_particles: external helicity states are not "
+                        "closed under the block's projection relabel; "
+                        "declare symmetric `spins` for every final")
+                out.append(idx[(lt, tgt)])
+            return out
+
+        base_blocks, cp_blocks = [], []
+        for p in perms:
+            pinv = inverted_permutation(p)
+            sg = _sign(p)
+            base_blocks.append((p, False, _state_map(pinv, False), sg))
+            if cp_col is not None:
+                cp_blocks.append((compose_perm(cp_col, p), True,
+                                  _state_map(compose_perm(pinv, cp_col),
+                                             True), sg))
+        return base_blocks + cp_blocks
 
     # -- display (particle / decay-chain labels) -------------------------
     def name_display_map(self):

@@ -299,6 +299,18 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Changed
 
+- The identical-particle / CP block transformation is now computed ONCE
+  from `identical_particles` + `cp_particles`
+  (``DecayTree.block_transformations``): each block's projection map is
+  `p^-1∘CP`, carrying the exchange sign `(-1)^(2s·parity(p))` (integer spin
+  `+1`, half-integer `(-1)^parity`), and the map + sign are applied together
+  to that block's `matrix_angle` (both `pwa` and `pwa_gen`).  The
+  old pure-CP special case and the per-block `_M_cp` are gone.  Spin-0 / 4π
+  results are unchanged; the composed `identical+CP` **spinful** case is
+  still refused: the identity permutation's block is exact (CP block alone =
+  base `P`, `[g,-g]=4P`), but a non-identity permutation's vertex/alignment
+  frames are not the label map (measured 1.50-4.0 instead of 4), so it would
+  be a non-conjugate block.
 - **Spinful finals ALWAYS take the aligned path.**  The single-active-
   topology exception is gone: `need_align` is now `bool(spinful finals)` in
   both the angular-term builder and the event-row builder, so the two can

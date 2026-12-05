@@ -364,30 +364,13 @@ class BaseModel:
         return list(self.dic.get("particle", {}).get("$finals", []) or [])
 
     def _helicity_external_states(self):
-        """Projection states = top helicity x each final's helicity.
+        """Projection states ``(top, leaf)`` — a TREE fact (particle spins).
 
-        Each state is ``(lam_top, leaf_lams_in_final_order)``; the
-        incoherent |A|^2 sum runs over all of them (spin-averaged finals).
-        With spin-0 finals this is exactly the old top-only list.
+        Delegates to :meth:`DecayTree.external_states`; kept as a model
+        method because callers/tests ask the model.
         """
-        from fractions import Fraction
-        from tabpwa.helicity_angle import to_spin
-        tops = self._helicity_top_states()
-        per_fin = []
-        for nm in self._final_names():
-            d = self.dic["particle"].get(nm, {})
-            sp = d.get("spins")
-            if sp is not None:
-                per_fin.append([to_spin(x) for x in sp])
-            else:
-                per_fin.append(self._helicity_states(d.get("J", 0)))
-        import itertools
-        out = []
-        for lt in tops:
-            for leaf in (itertools.product(*per_fin) if per_fin else [()]):
-                out.append((lt, leaf))
-        return out
-
+        helicity = getattr(self, "angle_formula_mode", "helicity") == "helicity"
+        return self.decay_tree.external_states(helicity=helicity)
 
     def _n_active_topologies(self):
         """Number of topologies that actually produce partial waves."""
@@ -719,69 +702,16 @@ class BaseModel:
         return self.build_base_kernel_config()
 
     def _cp_leaf_projection_perm(self):
-        """Projection order of the charge-conjugate block.
+        """The CP block's projection map (back-compat: one CP block).
 
-        A LEAF (final-state) helicity maps to its CP partner and is negated:
-        ``lambda_i -> -lambda_{CP(i)}``.  For a self-conjugate final
-        ``CP(i) = i`` (just the negation — e.g. a photon); for a declared
-        ``cp_particles`` PAIR the two slots are also EXCHANGED, matching the
-        momentum-column swap ``block_column_orders`` applies to the same
-        block.  The TOP helicity is held fixed: it is the external
-        polarization, not a helicity of the transformed momenta, so the
-        identity for the ``pwa`` tree is
-        ``A(CP p; c)[sigma[p]] = A(p; s_CP c)[p]``; negating the top as well
-        does NOT satisfy it.  With spin-0 finals ``leaf`` is all-zero and
-        ``sigma`` is the identity (a no-op).
-
-        This is the projection ORDER.  The CP block's alignment euler
-        columns are additionally derived from the BASE block's columns
-        (:func:`tabpwa.pwa_build._cp_alignment_from_base`), so a
-        half-integer pair has no per-EVENT ``2*pi`` sign from the SU(2)
-        double cover and the coherent block sum is exact (a fixed overall
-        ``-1`` remains, absorbed by the sign of ``g_lsbar``).
-        Raises if the states are not closed under the map (an asymmetric
-        ``spins`` set cannot be CP-relabelled).
+        The per-block map is :meth:`DecayTree.block_transformations`.
         """
-        from .decay_tree import symmetry_factors
-
-        finals = self._final_names()
-        col = {nm: i for i, nm in enumerate(finals)}
-        partner = list(range(len(finals)))
-        _, _, _, id_groups, cp_groups = symmetry_factors(
-            self.dic.get("data") or {})
-        for pair in cp_groups:
-            i, j = col[pair[0]], col[pair[1]]
-            partner[i], partner[j] = j, i
-
-        states = self._helicity_external_states()
-        # With identical permutations the CP block's momentum order is
-        # `cp_col ∘ p`, so the physical relabel is -lambda_{p^-1(cp_col[j])}.
-        # That differs from -lambda_{cp_col[j]} only for a slot MOVED by an
-        # identical permutation; spin-0 slots never enter the leaf map, so
-        # refuse exactly the spinful-in-an-identical-group case.
-        if id_groups:
-            from .helicity_angle import to_spin
-            spec = self.dic.get("particle") or {}
-            spinful = {i for i, nm in enumerate(finals)
-                       if to_spin((spec.get(nm) or {}).get("J", 0)) != 0}
-            moved = {col[nm] for g in id_groups for nm in g}
-            if spinful & moved:
-                raise ValueError(
-                    "cp_particles together with identical_particles and a "
-                    "SPINFUL final in an identical group is not supported: "
-                    "the projection relabel must compose the identical "
-                    "permutation (p^-1), which is not implemented")
-        idx = {s: i for i, s in enumerate(states)}
-        sig = []
-        for (lt, leaf) in states:
-            target = (lt, tuple(-leaf[partner[i]] for i in range(len(leaf))))
-            if target not in idx:
-                raise ValueError(
-                    "cp_particles: external helicity states are not closed "
-                    "under lambda_i -> -lambda_{CP(i)}; declare symmetric "
-                    "`spins` for every final.")
-            sig.append(idx[target])
-        return sig
+        helicity = getattr(self, "angle_formula_mode", "helicity") == "helicity"
+        cps = [b[2] for b in self.decay_tree.block_transformations(
+            helicity=helicity) if b[1]]
+        if not cps:
+            raise ValueError("cp_particles: no CP block")
+        return cps[0]
 
     def build_base_kernel_config(self):
         """Base index config, built with the config ``defaults`` in scope."""
@@ -849,23 +779,19 @@ class BaseModel:
         ret["bw_order"] = _shift_repeat(base["bw_order"], len(self.unique_bw))
         ret["fl_order"] = _shift_repeat(base["fl_order"], len(self.unique_fl))
         ret["angle_index"] = _shift_repeat(base["angle_index"], self.n_topo)
-        # ── charge-conjugate block: leaf-helicity relabel (lambda -> -lambda)
-        # The CP data is already conjugate(columns) + 3-momentum p -> -p.  The
-        # CP block also needs its PROJECTION index permuted (top helicity
-        # fixed, every leaf helicity negated) so that, with the SAME ck, it
-        # reproduces the base amplitude with s_CP*ck.  The couplings stay
-        # independent (g_lsbar): the s_CP relation is a CP-conservation choice
-        # for the caller, not baked in.
-        if n_cp > 1:
-            _sig = self._cp_leaf_projection_perm()
-            _Nw = base["n_wave_base"]
-            _perm_cols = np.array([_sig[p] * _Nw + k
-                                   for p in range(P) for k in range(_Nw)])
-            _M_cp = base["matrix_angle"][:, _perm_cols]
-        else:
-            _M_cp = base["matrix_angle"]
-        _angle_blocks = [_M_cp if (n_cp > 1 and i >= n_perm)
-                         else base["matrix_angle"] for i in range(C)]
+        # ── block matrices: identical permutation + CP, applied ONCE ────
+        # The tree's `block_transformations` already composed `p` and
+        # `CP` and computed the identical-particle sign; the block's
+        # matrix is the base matrix with those columns and that sign.
+        _Nw = base["n_wave_base"]
+        _angle_blocks = []
+        helicity = getattr(self, "angle_formula_mode", "helicity") == "helicity"
+        for (_order, _is_cp, _sig, _sign) in self.decay_tree.block_transformations(
+                helicity=helicity):
+            _cols = np.array([_sig[q] * _Nw + k
+                              for q in range(P) for k in range(_Nw)])
+            _angle_blocks.append(base["matrix_angle"][:, _cols] * _sign)
+        assert len(_angle_blocks) == C, (len(_angle_blocks), C)
         _nb = len(_angle_blocks)
         _W = base["n_wave_base"]
         # Block-diagonal rows [b][basis], columns [b][p][w] for now.

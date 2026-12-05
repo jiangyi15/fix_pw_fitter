@@ -208,8 +208,9 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
     # builder changes only the denominator basis, so this is the one angular
     # difference between the blocks.
     _blocks = model.decay_tree.block_orders()
-    cp_sig = (model._cp_leaf_projection_perm()
-              if any(is_cp for _o, is_cp in _blocks) else None)
+    # (order, is_cp, projection map, sign) per block, computed once.
+    _hel = getattr(model, "angle_formula_mode", "helicity") == "helicity"
+    trans = model.decay_tree.block_transformations(helicity=_hel)
 
     mass_grid, m_min, m_delta = model.gamma_grid(n_interp)
     q_lo, q_hi = model.get_max_q_range()
@@ -253,7 +254,8 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
     # order (all permutations, then their CP copies) matches `get_ck_map`'s
     # (cp-outer, perm-inner), so block `b` is ck block `b`.
     blocks = _blocks
-    n_blocks = len(blocks)
+    assert len(trans) == len(blocks), (len(trans), len(blocks))
+    n_blocks = len(trans)
     if n_blocks > 1:
         base_expansion = expansion
         expansion = [(blk, base, combo)
@@ -301,20 +303,21 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
     # data columns are the conjugated ones, a different function of the event.
     #
     # A CP block uses the SAME chain with the CP-relabelled projection
-    # (`lambda_i -> -lambda_{CP(i)}`, see `states[cp_sig[p]]` below) and the
+    # (`lambda_i -> -lambda_{CP(i)}`, see `states[_sig[p]]` below) and the
     # conjugated event band from `build_tree_event_data`; spin-0 blocks are
     # unchanged (the relabel is the identity).
     angle_terms = {}
     wave_topo = []
+    wave_sign = [1] * n_wave
     for k, (blk, base, _combo) in enumerate(expansion):
         ls, chain = waves[base]
         col_base = blk * a_blk_stride + topo_id[chain.topo_id()]
         wave_topo.append(col_base)
-        is_cp = blocks[blk][1]
+        _sig, _sgn = trans[blk][2], trans[blk][3]
+        wave_sign[k] = _sgn
         for p in range(P):
-            st = states[cp_sig[p]] if (is_cp and cp_sig is not None) \
-                else states[p]
-            angle_terms[(k, p)] = model._wave_angle_terms(chain, ls, st)
+            angle_terms[(k, p)] = model._wave_angle_terms(
+                chain, ls, states[_sig[p]])
 
     basis_pos, angle_k, angle_b = {}, [], []
     for k in range(n_wave):
@@ -348,7 +351,8 @@ def build_from_groups(model, n_interp=None, drop_unit=True):
         for p in range(P):
             for term in angle_terms[(k, p)]:
                 key = (topo, tuple(term["k"]), tuple(term["b"]))
-                matrix_angle[basis_pos[key], p * n_wave + k] += term["coeffs"]
+                matrix_angle[basis_pos[key], p * n_wave + k] += \
+                    wave_sign[k] * term["coeffs"]
 
     # ── denominator: one flat basis list + the per-(wave, res) selector ──
     # ``den_names`` is the flat coefficient-name list: one entry per appended

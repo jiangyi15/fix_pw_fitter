@@ -460,3 +460,49 @@ def test_spinful_cp_matches_the_pwa_amplitude():
     assert np.allclose(P_cp(np.concatenate([z, g])), Pb, rtol=1e-10, atol=0)
     assert np.allclose(P_cp(np.concatenate([g, -g])), 4.0 * Pb,
                        rtol=1e-10, atol=0)
+
+
+def test_identical_fermion_pair_matches_pwa():
+    """A spin-1/2 identical pair (no CP): the flat config carries the same
+    exchange sign/relabel as `pwa`, so the two amplitudes agree.  Without the
+    sign `pwa_gen` would differ from `pwa`."""
+    import numpy as np
+
+    def cfg(model):
+        return {
+            "amp_model": model, "defaults": {"n_interp": 2000},
+            "data": {"dat_order": ["a", "b", "eta"],
+                     "identical_particles": [["a", "b"]]},
+            "decay": {"J": [["R", "eta"]], "R": ["a", "b"]},
+            "particle": {
+                "$top": "J", "$finals": ["a", "b", "eta"],
+                "J": {"J": 1, "P": -1, "mass": 5.0},
+                "R": {"J": 1, "P": -1, "mass": 2.0, "width": 0.2,
+                      "model": "BWR"},
+                "a": {"J": 0.5, "P": 1, "mass": 0.5,
+                      "spins": [-0.5, 0.5]},
+                "b": {"J": 0.5, "P": 1, "mass": 0.5,
+                      "spins": [-0.5, 0.5]},
+                "eta": {"J": 0, "P": 1, "mass": 0.548}}}
+
+    fp = Fitter(cfg("pwa"), backend="numpy_pwa", autoload=False)
+    fg = Fitter(cfg("pwa_gen"), backend="numpy_flat", autoload=False)
+    mom = np.asarray(fp.generate_phsp(150, seed=3, momenta=True))
+    dp = fp.preprocessor({"momenta": mom, "weight": np.ones(len(mom)),
+                          "bkg": np.ones(len(mom))})
+    dg = fg.preprocessor({"momenta": mom, "weight": np.ones(len(mom)),
+                          "bkg": np.ones(len(mom))})
+    hp = fp.backend.load_data(dp)
+    hg = fg.backend.load_data(dg)
+    W = len(fp.model.get_ck_map()) // 2
+    kg = fg.kernel_config
+    coeff = np.ones(int(np.asarray(kg["basis_table"]).shape[0]))
+    rng = np.random.RandomState(5)
+    g = rng.normal(size=W) + 1j * rng.normal(size=W)
+    ck = np.concatenate([g, g])       # identical blocks share ck
+    P_p = np.asarray(fp.backend.compute(
+        {"ck": ck, "m0": np.ones(int(np.max(fp.kernel_config["m0_index"])) + 1),
+         "g0": np.ones(int(np.max(fp.kernel_config["g0_index"])) + 1)}, hp)[2])
+    P_g = np.asarray(fg.backend.compute(
+        {"ck": ck, "coeff": coeff}, hg)[2])
+    assert np.allclose(P_p, P_g, rtol=1e-10, atol=0.0)

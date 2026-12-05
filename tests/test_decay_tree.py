@@ -126,3 +126,18 @@ def test_valid_chains_still_resolve():
         topo = chain.get_topo_map()
         assert chain.top in topo
         assert sorted(topo[chain.top]) == sorted(chain.finals)
+
+
+def test_permutation_helpers_inverse_and_compose_direction():
+    """`inverted_permutation`/`compose_perm` direction on a 3-cycle.
+
+    A 2-cycle is self-inverse, so the pair fixtures cannot distinguish `p`
+    from `p^-1`; this pins the convention (destination -> source).
+    """
+    from tabpwa.decay_tree import compose_perm, inverted_permutation
+
+    p = (1, 2, 0)                       # 0<-1, 1<-2, 2<-0
+    inv = inverted_permutation(p)
+    assert inv == (2, 0, 1)
+    assert compose_perm(p, inv) == (0, 1, 2)
+    assert compose_perm(inv, p) == (0, 1, 2)

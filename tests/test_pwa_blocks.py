@@ -494,9 +494,10 @@ def test_cp_pair_exchanges_and_negates():
 
 
 def test_cp_plus_identical_spinful_is_refused():
-    """The CP relabel must compose the identical permutation; with a
-    spinful final that composed map is not implemented, so refuse rather
-    than relabel with the wrong permutation."""
+    """The `(perm, sign)` composition is computed for every block, but a
+    spinful final moved by an identical permutation is not reducible to it
+    (the permuted block's frames differ from the label map).  Refuse rather
+    than emit a non-conjugate block."""
     import pytest
 
     from tabpwa import Fitter
@@ -505,7 +506,6 @@ def test_cp_plus_identical_spinful_is_refused():
     cfg["data"]["identical_particles"] = [["p", "pbar"]]
     with pytest.raises(ValueError, match="not supported"):
         Fitter(cfg, backend="numpy_pwa", autoload=False)
-
 
 def test_cp_particles_group_must_be_a_pair():
     import pytest
@@ -555,3 +555,48 @@ def test_cp_selfconjugate_alignment_through_the_fill():
     # the massless photon's aligned-frame floor is ~1e-8 (not the massive
     # 1e-15); the CP map itself is exact at the intensity level
     assert np.allclose(P_cp, P_b, rtol=1e-6, atol=0.0)
+
+
+def test_identical_fermion_pair_carries_the_exchange_sign():
+    """A spin-1/2 identical pair: block ``p`` has the exchange sign
+    ``(-1)^(2s*parity)`` and the base matrix relabelled by ``p^-1``.
+
+    Every shipped identical-particle fixture is spin-0 (sign +1, identity
+    map); this is the gate for the half-integer case.
+    """
+    from tabpwa import Fitter
+
+    cfg = {
+        "amp_model": "pwa",
+        "data": {"dat_order": ["a", "b", "eta"],
+                 "identical_particles": [["a", "b"]]},
+        "decay": {"J": [["R", "eta"]], "R": ["a", "b"]},
+        "particle": {
+            "$top": "J", "$finals": ["a", "b", "eta"],
+            "J": {"J": 1, "P": -1, "mass": 5.0},
+            "R": {"J": 1, "P": -1, "mass": 2.0, "width": 0.2,
+                  "model": "BWR"},
+            "a": {"J": 0.5, "P": 1, "mass": 0.5, "spins": [-0.5, 0.5]},
+            "b": {"J": 0.5, "P": 1, "mass": 0.5, "spins": [-0.5, 0.5]},
+            "eta": {"J": 0, "P": 1, "mass": 0.548}}}
+    f = Fitter(cfg, backend="numpy_pwa", autoload=False)
+    kc = f.kernel_config
+    trans = f.model.decay_tree.block_transformations()
+    assert [t[3] for t in trans] == [1, -1]          # identity, swap
+
+    # `sig` is recomputed INDEPENDENTLY from the state list (not from the
+    # tree map that built the matrix): a,b are finals 0,1, swap them.
+    st = f.model._helicity_external_states()
+    idx = {s_: i for i, s_ in enumerate(st)}
+    sig_ref = np.array([idx[(lt, (leaf[1], leaf[0], leaf[2]))]
+                        for (lt, leaf) in st])
+    assert np.array_equal(trans[1][2], sig_ref)
+
+    W = int(kc["n_wave"]) // 2
+    P = int(kc["n_proj"])
+    M = kc["matrix_angle"]
+    sig = sig_ref
+    perm = np.array([sig[p] * W + k for p in range(P) for k in range(W)])
+    base = _block_cols(M, 0, 2, P, W)
+    swapped = _block_cols(M, 1, 2, P, W)
+    assert np.allclose(swapped, -base[:, perm])
