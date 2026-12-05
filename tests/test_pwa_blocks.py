@@ -221,6 +221,17 @@ def test_cp_block_relabels_leaf_projection():
            ).reshape(len(mom), Pp)
     assert np.allclose(A_cp, A_b)
 
+    # `s_CP` is a PER-WAVE phase, not a constant: this fixture mixes odd and
+    # even L, so a uniform sign would be wrong.  Wave by wave the CP block is
+    # `s_CP[w]` times the base block (a wrong sign would be 2*scale off).
+    assert set(np.sign(s_cp.real).astype(int)) == {-1, 1}
+    Ac = (_ka(f0, cp_mom) @ Mcp).reshape(len(mom), Pp, Nw)
+    Ab = (_ka(f0, mom) @ Mb).reshape(len(mom), Pp, Nw)
+    for w in range(Nw):
+        scale = np.max(np.abs(Ab[:, :, w]))
+        assert np.allclose(Ac[:, :, w], s_cp[w] * Ab[:, :, w],
+                           rtol=0.0, atol=1e-4 * scale), f"wave {w}"
+
 
 def test_cp_block_is_identity_for_spinless_finals():
     """With spin-0 finals the leaf tuple is all-zero, so sigma is the identity."""
@@ -425,8 +436,9 @@ def test_cp_pair_exchanges_and_negates():
     helicity slots must be swapped too: negating in place (the self-
     conjugate map) leaves a ~0.9 residual on a p/pbar pair.  The fill also
     derives the CP block's alignment columns from the base block's SU(2)
-    image, so the coherent block sum is exact (a fixed -1 absorbed by
-    `g_lsbar`).
+    image, so the coherent block sum is exact for the CP-conserving choice
+    `g_lsbar = s_CP*g_ls`, with the PER-WAVE `s_CP = (-1)^(L+1)`; it is `-1`
+    for every wave here only because every L is even.
     """
     from tabpwa import Fitter
 
@@ -465,8 +477,16 @@ def test_cp_pair_exchanges_and_negates():
 
     # end-to-end through the BLOCK-EXPANDED fill (the CP alignment is the
     # SU(2) image of the base block, not a recompute): the CP block alone
-    # reproduces the base P, and the coherent CP-conserving choice (the
-    # fixed -1 absorbed in the sign of g_lsbar) gives 4x.
+    # reproduces the base P, and the coherent CP-conserving choice gives 4x.
+    # The choice is `g_lsbar = s_CP*g_ls` with `s_CP = (-1)^(L+1)` PER WAVE.
+    # Every (L,S) entry of EVERY vertex is even here (both `B->R eta` and
+    # `R->p pbar` are L=0,2), so the whole Cartesian product is even and
+    # `s_CP = -1` for every wave — the only reason the single `-g` below
+    # works.  A mixed-L channel needs the per-wave sign (see
+    # `test_cp_block_relabels_leaf_projection`).
+    Ls = [int(l) for ch in f0.model.decay_tree.full.chains
+          for d in ch.decays for l, _s in d.get_ls_list()]
+    assert Ls and all(l % 2 == 0 for l in Ls)
     from tabpwa.numpy_pwa import NumpyPWA
     from tabpwa.pwa_build import build_tree_event_data, spinful_finals
 
@@ -497,8 +517,8 @@ def test_cp_plus_identical_spinful_pair_is_conjugate():
     """A spinful CP PAIR moved by an identical permutation is supported:
     the helicity slots are swapped by the SAME permutation as the momenta
     and negated for the CP momentum, so each CP block is the base's
-    conjugate (`[g_i, -g_i] = 4P`) — this exercises the composed alignment
-    `p != id`."""
+    conjugate (`[g_i, -g_i] = 4P`, the per-wave `s_CP = -1` of this all-even-L
+    fixture) — this exercises the composed alignment `p != id`."""
     from tabpwa import Fitter
 
     cfg = _ppbar_fixture(True)
