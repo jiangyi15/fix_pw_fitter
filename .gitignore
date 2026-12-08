@@ -34,3 +34,6 @@ tests/lineshapes/
 
 # local job scratch (pwa fit dispatch)
 .pwa-job/
+
+# generated HTML of the Sphinx build (docs/conf.py)
+docs/_build/

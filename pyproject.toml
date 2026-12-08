@@ -42,6 +42,13 @@ dev = [
     "pytest",
     "pytest-xdist",
 ]
+# the Sphinx/MyST build of `docs/` (see docs/conf.py); nothing in `src/`
+# imports these, so they are a documentation-only extra
+docs = [
+    "sphinx",
+    "myst-parser",
+    "furo",
+]
 
 [tool.setuptools.dynamic]
 version = {attr = "tabpwa._version.__version__"}
