@@ -23,7 +23,8 @@ the design first; then update the implementation file with what was built.
 | [`decay_model_design.md`](decay_model_design.md) | design | implemented v1 (registry + `H` basis; CP stays refused) |
 | [`decay_model.md`](decay_model.md) | implementation | v1 in the tree; files, behaviour, limits, gates |
 | [`path_map.md`](path_map.md) | implementation / usage | in the tree |
-| [`backends.md`](backends.md) | implementation | the backend catalog, measured per-flag notes and kernel history |
+| [`backends.md`](backends.md) | implementation | the generated backend catalog + selection rules; measured notes in `backends_notes.md` |
+| [`backends_notes.md`](backends_notes.md) | implementation | the measured per-backend notes and kernel history |
 | [`build.md`](build.md) | implementation | CUDA/CPU builds, packaging, split wheels, AppImage |
 | [`preprocess.md`](preprocess.md) | implementation | the momentum → row stage and its pipeline |
 | [`fwd.md`](fwd.md) | implementation | forward-mode duals (`tabpwa.fwd`) |

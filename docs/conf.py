@@ -12,9 +12,12 @@ Build::
 """
 
 import re
+import sys
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[1]
+_DOCS = Path(__file__).resolve().parent
+_ROOT = _DOCS.parent
+sys.path.insert(0, str(_DOCS / "_ext"))
 
 # The version has ONE source (`src/tabpwa/_version.py`); read it as text
 # rather than importing the package (Sphinx must not need the native kernels).
@@ -31,6 +34,7 @@ author = "tabpwa contributors"
 
 extensions = [
     "myst_parser",
+    "model_index",                  # docs/_ext: models from the registries
     "sphinx.ext.mathjax",
     # API pages are a later pass: enabling autodoc/autosummary needs `.rst`
     # stubs (source_suffix) and the optional backends mocked.  No intersphinx:

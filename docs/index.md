@@ -11,10 +11,13 @@ the design is the intent and the implementation file is the bug.
 ```{toctree}
 :maxdepth: 1
 
+generated/models_index
+generated/backends_index
 README
 amplitude_models
 architecture
 backends
+backends_notes
 build
 decay_model
 decay_model_design

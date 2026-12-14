@@ -126,7 +126,9 @@ Fitter (orchestrator) — owns constraints + numpy data (_data_np, _phsp_np)
 - `auto` is a real per-model backend; each model's class owns its rule
   (availability only — no memory or sample-size guess at build time).
 - a working kernel is IMMUTABLE (see Kernel policy).
-- the catalog, flags and measured notes: [`docs/backends.md`](docs/backends.md).
+- the generated catalog and selection rules: [`docs/backends.md`](docs/backends.md);
+  the measured per-backend notes and kernel history:
+  [`docs/backends_notes.md`](docs/backends_notes.md).
 
 ## Amplitude models
 
