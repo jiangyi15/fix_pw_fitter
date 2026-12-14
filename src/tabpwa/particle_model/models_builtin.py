@@ -15,7 +15,7 @@ from tabpwa.param import Transform
 
 @register_model("BW")
 class BWModel(BaseModel):
-    """Standard relativisitic Breit-Wigner lineshape.
+    """Standard relativistic Breit-Wigner lineshape.
 
     ``gamma(m) = 1``  (constant width).
 

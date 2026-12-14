@@ -500,7 +500,7 @@ class PWA(AmplitudeModel):
 class PWAGen(PWA):
     """Projection-sum PWA on the particle ``BasisModel`` interface.
 
-    For every decay chain whose resonance carries a :class:`BasisModel`
+    For every decay chain whose resonance carries a ``BasisModel``
     basis the amplitude is
 
     .. math::
@@ -516,7 +516,7 @@ class PWAGen(PWA):
       bit-identical to ``pwa``); extra basis rows of the model
       (``m⁴``, ``−i·ρ``, ``+i·s·ρ`` …) are tabulated in ``den_table`` and
       turned on with an explicit ``coeff`` vector
-      (:class:`~tabpwa.kernel_params.PWAGenKernelParams`).
+      (``tabpwa.kernel_params.PWAGenKernelParams``).
     * **numerator** — the model's free numerator rows become extra waves
       sharing the chain's denominator, angular column and form factor, with
       ``ck_w = g_ls[chain] · n_i`` (the ``ck`` outer product).  The

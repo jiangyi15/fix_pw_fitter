@@ -557,15 +557,13 @@ Consequences:
   not part of the parameter space, so `∂norm/∂m0 = 0` is a fact rather than a
   policy — there is no `freeze` key, no `rebuild` policy and no staleness
   window.  `D` is parameter-independent and lives as long as the dataset.
-- the precondition is **asserted at setup**, which the current backends never
-  do.
-- **defect this removes**: `IntegratedBackend.compute` /
-  `IntegratedPWABackend.compute` zero `grads["m0"]` / `grads["g0"]` on the
-  *delegated data-NLL path* too, so `backend="integrated"` /
-  `"integrated_pwa"` with **free** m0/g0 silently returns a zero m0/g0
-  gradient instead of the base backend's correct one — a wrong fit, no
-  warning.  With the step form the masking disappears: nothing to mask when
-  the precondition holds, a clear error when it does not.
+- the precondition is **asserted at setup**.
+- **the defect this removes**: the current `Integrated*Backend` zeroes the
+  m0/g0 gradients on the *delegated data-NLL path* too, so a **free** m0/g0
+  silently gets a zero gradient (measured details in the implementation note
+  [`../guides/likelihood_notes.md`](../guides/likelihood_notes.md)).  With
+  the step form the masking disappears: nothing to mask when the precondition
+  holds, a clear error when it does not.
 - migration: `integrated` / `integrated_pwa` stay as deprecation aliases
   that build `[{"type": "norm", "method": "gram"}, …]` **and** verify the
   precondition, so existing configs either keep working correctly or fail
@@ -621,7 +619,7 @@ so the dependency graph is
 ```
                     purity (config)
                           │
-   phsp ──► N_b ──► s ─────┼──► bkg(data)  ──► data NLL
+   phsp ──► N_b ──► s ────┼──► bkg(data)  ──► data NLL
      │                    ├──► bkg(phsp)  ──► plots / extended terms
      │                    └──► log_purity_const per dataset
      └──────────────────────────────────────► norm step
@@ -630,23 +628,16 @@ so the dependency graph is
 `N_b` is the raw phsp integral; `s` is the only scale; every background
 carrying dataset and every constant are downstream of the same `s`.
 
-**Current tree (deviation).**  `Fitter.set_phsp` still derives `N_b` from the
-phase-space sample (rather than taking it as an input), but `set_data` no longer
-requires it: the column is stored RAW and `s` is resolved at compute time
-through the norm identity `log(P/norm + s·b) = log(P/(norm·s) + b) + log s`, so
-the two setters are order-free.  At `purity == 1` the column is zeroed at load
-and `s = 1` (`log s = 0`), so `N_b` is not needed; the remaining deviation is
-only the SOURCE of `N_b`.
+**Current tree:** see the implementation note [`../guides/likelihood_notes.md`](../guides/likelihood_notes.md) for where the tree still derives `N_b`.
 
 Two consequences of writing it as one unit:
 
 - **the scale is a model-level quantity, not a data-level one**: it must be
   written into *every* sample that carries a background (data **and** phsp),
   otherwise the background shape used by a plot or by an extended term is
-  normalised differently from the one the NLL used.  The current code scales
-  neither column: it applies the factor to `norm` when the objective is
-  evaluated, and `plot_pw_groups` re-derives `Σ w_phsp·bkg_raw` — the same
-  number twice, which is the drift risk;
+  normalised differently from the one the NLL used (the current-tree
+  re-derivation is recorded in
+  [`../guides/likelihood_notes.md`](../guides/likelihood_notes.md));
 - **`log_purity_const` cannot be prepared separately** from `s`: it is
   `Σw·log(1 + s·N_b)`, so a step that writes the arrays and a different step
   that writes the constant could disagree.  One derivation, several outputs
@@ -655,15 +646,14 @@ Two consequences of writing it as one unit:
 
 **The invariant that makes caching legal here:** preparation may consume
 **other datasets** and build-time context (purity), but never the fit
-parameters.  `N_b` is a build-time input (today: derived from the phsp arrays),
-so `data["bkg"]` and `log_purity_const` are constants during the fit and can
-live in `Dataset.np` / `Dataset.meta`.  If a future background model defines its normalisation
+parameters.  `N_b` is a build-time input, so `data["bkg"]` and
+`log_purity_const` are constants during the fit and can live in
+`Dataset.np` / `Dataset.meta`.  If a future background model defines its normalisation
 from the parameter-dependent norm instead, it can no longer be prepared —
 it becomes a step value recomputed every iteration, and `DataStep`'s
 `dQ/dnorm` gains the corresponding term.
 
-Two more preparation details that must be explicit, because they currently
-happen silently inside `set_phsp`:
+Two more preparation details that must be explicit:
 
 - phsp weights are **normalised to Σw = 1** before the norm integration; the
   raw sum is kept as `meta["sumw_raw"]` so a plot or a check can undo it;
@@ -831,52 +821,12 @@ Consequences that fall out for free:
 Cost: one class attribute (`phase`) and one more spec list.  No new
 registry, no taxonomy, and every new behaviour is a `@register_step`.
 
-### 7.7 Cost model (measured, not estimated)
+### 7.7 Cost model
 
-400 data + 400 phsp events, `cpu_pwa_s0c`, 18 free parameters, idle box:
+The measured overhead baseline (kernel, Python and pipeline shares) is an
+implementation note: [`../guides/likelihood_notes.md`](../guides/likelihood_notes.md).
 
-| component | per iteration |
-|---|---|
-| norm pass (kernel) | 35.0 us |
-| data pass (kernel) | 35.4 us |
-| current `Fitter.get_nll` | **186.7 us** |
-| -> of which Python (params, constraints, transforms, priors) | ~117 us (62 %) |
-| 5-step driver skeleton + dict churn | 0.6 us |
-| one 500-element gradient-chain add | 0.8 us |
 
-So the whole step/pipeline layer is **~1-3 us per iteration**:
-
-| shape | compute per iteration | pipeline overhead |
-|---|---|---|
-| 400 events, 6 waves | 187 us | 0.5-1.6 % |
-| 65k events, 198 waves | ~14 ms | ~0.02 % |
-| degenerate tiny objective (~50 us) | 50 us | 2-6 % |
-
-Build-time only: `prepare()` scales `bkg` over `ne` floats (~0.2 ms at
-262k events) once per dataset load; `Dataset` access is a dict lookup plus an
-attribute (~0.1 us).
-
-Rules that keep it at that level (otherwise the overhead is Python, not the
-math):
-
-- reuse the `values` / `grads` dicts across calls (clear in place, do not
-  allocate per iteration);
-- write the gradient chain in place (`np.add(..., out=...)`), no per-step
-  temporaries on parameter-sized vectors;
-- keep the step count small — the driver is a loop over 3-6 steps, not a
-  graph engine;
-- the `gram` norm step must call the backend capability when the Gram lives
-  on the device; it must not reimplement the matvec in numpy.  (For
-  `integrated_pwa` the Gram is already numpy: `np.einsum` to build `D`,
-  `ck.conj() @ (D @ ck)` per iteration, so moving it into a step is
-  speed-neutral there.)
-
-Two facts this pins down:
-
-1. the per-iteration cost of the *existing* code is dominated by Python in
-   `get_nll` at small sizes — 62 % of a 187 us call — so the likelihood layer
-   is not where a speed problem would come from;
-2. preparation is a one-off: it must never be called from `run()`.
 
 ## 8. Registries (steps and pipelines)
 

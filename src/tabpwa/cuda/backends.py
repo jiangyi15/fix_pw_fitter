@@ -436,7 +436,7 @@ class CUDABackendV4PWACache32(_CUDABackend):
 class CUDABackendV4PWACache(_CUDABackend):
     """CUDA v4 PWA cache — full-amplitude cache for the fixed m0/g0 case.
 
-    Same pure-PWA model as ``cuda_v4_pwa`` (P = Σ_p |Σ_k ck·a|², shared ck,
+    Same pure-PWA model as ``cuda_v4_pwa`` (P = Σ_p abs(Σ_k ck·a)², shared ck,
     p-major entries).  Strictly for fits where every m0/g0 is fixed: the
     per-event per-entry spatial amplitude common[e, p·N+k] (angular cache ×
     BW propagator) is then constant and is computed ONCE per data handle at

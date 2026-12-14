@@ -107,6 +107,23 @@ def test_summary_and_fence_are_safe():
     backend = mod.render_backends_index([(None, "x", NoDoc, ())])
     assert "| — |" in backend               # no docstring -> em dash
 
+def test_summary_strips_rst_roles():
+    """The index cell must not show raw :class: roles from the docstring."""
+    mod = _load()
+
+    class Titled:
+        """Overview of :class:`AmplitudeModel` construction."""
+        __module__ = "fake.module"
+        __qualname__ = "Titled"
+
+    summary = mod._summary(Titled)
+    assert ":class:" not in summary and "AmplitudeModel" in summary
+    index = mod.render_index([("amplitude", "Titled", Titled)])
+    assert ":class:" not in index
+    backend = mod.render_backends_index([(None, "Titled", Titled, ())])
+    assert ":class:" not in backend
+
+
 def test_plot_pages_images_and_reproducibility(tmp_path):
     """Each particle page gets its comparison plot, deterministically."""
     mod = _load()

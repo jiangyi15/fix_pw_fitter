@@ -321,8 +321,8 @@ class ShardBackend(ComputeBackend):
 
     Nested spec: ``backends`` (one spec per worker).
 
-    Parameters
-    ----------
+    **Parameters**
+
     kernel_config : dict
         Config from ``Config.build_all_index()``.
     backends : str, list of str, or list of dict

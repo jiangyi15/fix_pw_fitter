@@ -38,8 +38,9 @@ extensions = [
     "sphinx.ext.mathjax",
     # API pages are a later pass: enabling autodoc/autosummary needs `.rst`
     # stubs (source_suffix) and the optional backends mocked.  No intersphinx:
-    # the docs have no Python-domain references, and it would make the build
-    # (and a `-W` gate) depend on network access.
+    # the docstring :class:/:func: roles have no Python-domain targets (they
+    # render as plain code spans), and intersphinx would make the build (and a
+    # `-W` gate) depend on network access.
 ]
 
 source_suffix = {".md": "myst"}

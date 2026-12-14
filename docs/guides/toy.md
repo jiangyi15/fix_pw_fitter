@@ -81,17 +81,14 @@ defaults to `config_purity()` (top-level → `data.purity` → `data.bg_frac`), 
 Tests: `tests/test_gen_toy.py` (every model shape, the TD law, the ceiling, the
 refusals) and `tests/test_toy_generator.py` (the `draw_extra` vocabulary).
 
-## Background normalisation is an INPUT (design; not implemented)
+## Background normalisation (status)
 
-`N_b` — the integral of the background shape over the normalisation region — is
-a property of the **background model and the data-taking** (a sideband estimate,
-an MC integral, an external yield), not of the phase-space sample that happens
-to be loaded.  The intended design sets it explicitly
-(`set_bkg_normalisation(N_b)` / `N_b=` on the dataset spec) so that `set_data`
-does NOT depend on `set_phsp`, and the scale `s = (1-p)/(p·N_b)` and
-`log_purity_const` follow from the two inputs.  The tree still derives `N_b`
-from the phsp sample in `Fitter.set_phsp`, but the scale is resolved at COMPUTE
-time (the norm identity), so `set_data` and `set_phsp` ARE order-independent —
-the remaining debt is only that `N_b` is derived rather than explicit, and a
-phsp-derived `N_b` must not be read as the physical quantity.  Normative text:
-`docs/design/likelihood_layer.md` §7.4.
+The intended contract — `N_b`, the background integral, is an INPUT of the
+background model and the data-taking, so `set_data` does not depend on
+`set_phsp` — is the design's, in
+[`../design/likelihood_layer.md`](../design/likelihood_layer.md) §7.4.  Status
+here: the tree still derives `N_b` from the phsp sample in `Fitter.set_phsp`,
+but the scale `s` is resolved at COMPUTE time (the norm identity), so
+`set_data` and `set_phsp` are order-independent; the remaining debt is only the
+SOURCE of `N_b`, and a phsp-derived `N_b` must not be read as the physical
+quantity.

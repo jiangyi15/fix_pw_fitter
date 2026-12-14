@@ -29,8 +29,8 @@ class IntegratedBackend(ComputeBackend):
 
     Nested spec: ``base`` (the data-NLL backend).
 
-    Parameters
-    ----------
+    **Parameters**
+
     kernel_config : dict
         Kernel configuration from ``Config.build_all_index()``.
     base : str or ComputeBackend, optional

@@ -178,15 +178,16 @@ because the `error` dict was ALWAYS after-bounds while the matrix was x, and
 nothing said so.  A parameter sitting exactly ON a bound has no finite step and
 raises — a one-sided interval is the profile likelihood's job.
 
-`Fitter.fwd_of(value, grad_dict, resolved=None, x=None)` is that single
+`Fitter.fwd_of(value, grad_dict, x)` is that single
 assembly point, and **requires** the point: no fallback to `_last_xk` (a stale
 `x` chains to the wrong gradient while the value stays identical, so nothing
 downstream can notice).  `sum_stream(fn, resolved, x=…, batch=…)`'s param-dict
 form demands `x` for the same reason.
 
-`af.fwd_integrate(masks, handle, phys=None, x=None)` delegates to it and
-returns one `Fwd` per mask; it never loads or frees, which is what makes it a
-`sum_stream` chunk callback.  A mask over a *fixed* coupling legitimately has
+`af.fwd_integrate(masks, handle)` delegates to it and returns one `Fwd` per
+mask (there are no `phys=`/`x=` overrides: they were removed as silently
+wrong); it never loads or frees, which is what makes it a `sum_stream` chunk
+callback.  A mask over a *fixed* coupling legitimately has
 a zero gradient.
 
 `fractions(masks, denominator=None, param_names=None, jac=True, batch=None)`
@@ -238,7 +239,7 @@ duals = rows(y, J)                  # one Fwd per grid point
 band  = [d.sigma(cov) for d in duals]
 ```
 
-`fd_jacobian(fn, args=(), kwargs=None, *, fit_result=…, x=…, rel=…)` calls
+`fd_jacobian(fn, args=(), kwargs=None, *, fit_result=…, x=…, rel=…, names=…)` calls
 `fn(phys, *args, **kwargs)` with the extra arguments given **explicitly**
 (not collected variadically), so the fitter's own keywords can never be
 swallowed by the callable's `**kwargs`.  It uses central differences in

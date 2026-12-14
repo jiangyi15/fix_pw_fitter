@@ -11,6 +11,8 @@ documentation.  Two kinds of document are kept apart on purpose:
 A design and its implementation are SEPARATE files.  If they disagree, the
 design is the intent and the implementation file is the bug.  Write a change in
 the design first; then update the implementation file with what was built.
+The landing pages (`index.md`, `README.md`) and the getting-started guide are
+navigation; every topic document below is one of the two kinds.
 
 `AGENTS.md` in the repository root is the agent RULEBOOK: policies, invariants,
 the compact catalogs and this map.  Detail — measurements, build recipes, model
@@ -20,7 +22,7 @@ internals, the data flow — lives here, one topic per file.
 
 | file | kind | what it gives you |
 |---|---|---|
-| [`getting_started.md`](getting_started.md) | guide | install, first fit, backend choice, tests |
+| [`getting_started.md`](getting_started.md) | getting started | install, first fit, backend choice, tests |
 | [`architecture.md`](guides/architecture.md) | implementation | the three layers, event data, data flow, CK layout, sizing |
 
 ## Guides (implementation — what the tree does)
@@ -35,6 +37,7 @@ internals, the data flow — lives here, one topic per file.
 | [`preprocess.md`](guides/preprocess.md) | the momentum → row stage and its pipeline |
 | [`fwd.md`](guides/fwd.md) | forward-mode duals (`tabpwa.fwd`) |
 | [`joint_fit.md`](guides/joint_fit.md) | `JointFitter`, broadcast, stacked plots |
+| [`likelihood_notes.md`](guides/likelihood_notes.md) | likelihood layer: current-tree deviations and the measured cost baseline |
 | [`toy.md`](guides/toy.md) | toy samples: law, ceiling, cache, background column |
 | [`monitor.md`](guides/monitor.md) | subprocess sampling and the `free_bytes` probe |
 | [`path_map.md`](guides/path_map.md) | path remapping: one config, local and remote |
@@ -58,9 +61,17 @@ internals, the data flow — lives here, one topic per file.
 
 | page | source |
 |---|---|
-| [`generated/models_index.md`](generated/models_index.md) | `ALL_MODELS`, `AMPLITUDE_MODELS`, `ALL_DECAY_MODELS` — one page per model, with its plot and the script that draws it |
+| [`generated/models_index.md`](generated/models_index.md) | `ALL_MODELS`, `AMPLITUDE_MODELS`, `ALL_DECAY_MODELS` — one page per registered model; the particle/basis pages carry their illustrative plot and the script that draws it |
 | [`generated/backends_index.md`](generated/backends_index.md) | `UNIVERSAL_BACKENDS` + `MODEL_BACKENDS`, with each backend's declared tags |
 
 Both are rebuilt from the registries on every documentation build
 (`docs/_ext/model_index.py`), so they cannot drift from the code.  They are
-git-ignored.
+git-ignored, so the links above resolve in the built site (not in a plain
+checkout).
+
+## Building these docs
+
+```bash
+pip install -e ".[docs]"
+sphinx-build -b html -W docs docs/_build     # or: make -C docs html
+```

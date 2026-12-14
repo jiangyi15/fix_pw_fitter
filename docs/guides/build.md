@@ -11,7 +11,7 @@ wheels and the AppImage contract.
 library; `tests/test_packaging.py` pins that).  A split `tabpwa-cuda-cu12` /
 `tabpwa-cuda-cu13` wheel is a PLATFORM wheel and ships the compiled `.so`
 files, the matching `libcudart.so.<major>` (dynamic cudart, the user's choice)
-and a manifest beside them::
+and a manifest beside them:
 
     {"schema": 3, "cudart": "12", "cuda": "12.9", "sass": ["sm_70", ...],
      "ptx": ["sm_70", ...], "sources": "<sha256 over kernels_*.cu>",
@@ -157,7 +157,7 @@ never mistaken for a fat `sm_70,sm_86` one.
 **Toolkit selection** — `TABPWA_NVCC` > `CUDA_HOME`/`CUDA_PATH` > `PATH` >
 well-known prefixes.  When `--arch` names an SM the preferred toolkit cannot
 emit, the builder picks the next one that can, so `sm_70` on a CUDA-13 host
-resolves to the CUDA 12 toolkit instead of failing::
+resolves to the CUDA 12 toolkit instead of failing:
 
     CUDA_HOME=/path/to/cuda-12.9 python -m tabpwa.cuda.build --arch sm_70,sm_86
 

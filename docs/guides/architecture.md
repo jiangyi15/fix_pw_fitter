@@ -222,7 +222,7 @@ Fitter.get_nll_raw(params):
 ```
 
 - **Fitter** is the only layer that stores numpy arrays.
-- **Backend** adds `return_p` semantics, optional pre‑computation (Gram).
+- **Backend** adds `return_p` semantics, optional pre-computation (Gram).
 - **Kernel** is pure compute — knows nothing about constraints, normalization, or the fitter.
 - All batching is handled inside the backend (CUDA C code or numpy backend split loop).
 - `_compute_norm_batched` always calls `backend.compute(norm=None, return_p=False)`:
@@ -274,7 +274,7 @@ n_g0 = len(kc["g0_index"])               # = 288
 
 6. **`get_decay_ck_indices(decay_pairs, wave_idx=)`: `wave_idx` picks a specific LS combination (0=S-wave, 1=D-wave, etc.) within each matching chain.  `_get()` helper in scripts uses OR semantics (each pair resolved independently, then unioned).
 
-7. **`fmt_meas(v, e, pct=False)`** in `tabpwa.utils`: error-threshold decimal formatting.  `e=0 → no ±.  Thresholds: <0.355 → 2dp, <0.950 → 1dp, else 0dp (after 3‑sig‑fig rounding).`
+7. **`fmt_meas(v, e, pct=False)`** in `tabpwa.utils`: error-threshold decimal formatting.  `e=0 → no ±.  Thresholds: <0.355 → 2dp, <0.950 → 1dp, else 0dp (after 3-sig-fig rounding).`
 
 8. **Constraint file format**: JSON with `fixed`, `same`, `scale`, `bounds`.  `scale` values can be `float` or `[factor, bias]`.
 

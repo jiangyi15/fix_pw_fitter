@@ -42,7 +42,8 @@ pip install "tabpwa[onnx-gpu] @ git+ssh://git@github.com/jiangyi15/fix_pw_fitter
 # Install in development mode (local)
 pip install -e .
 # CUDA kernels compile on first use from the packaged .cu sources (nvcc
-# required; the AppImage bundles them prebuilt, the wheel never ships a .so)
+# required; the AppImage bundles the CUDA toolchain and builds them on first
+# use, the wheel never ships a .so — see docs/guides/build.md)
 # ONNX Runtime: pip install onnxruntime onnx  (GPU: onnxruntime-gpu)
 ```
 
@@ -58,13 +59,15 @@ pip install -e .
 ### High-level: Fitter with constraints
 
 ```bash
-python run_fit.py                            # Compute NLL
-python run_fit.py --fit --maxiter 200 --plot results/
-python run_fit.py --init results.json --fit --maxiter 500  # Restart
-python run_fit.py --save-init starts/init.json             # Dump the start
-python run_fit.py --init starts/init.json --fit            # Replay that start
-python run_fit.py --fix-mass-width --fit     # Fix masses/widths
+python run_fit.py                            # Compute NLL (--config defaults to config.yml)
+python run_fit.py --config config_amp.yml --fit --maxiter 200 --plot results/
+python run_fit.py --config config_amp.yml --init results.json --fit --maxiter 500  # Restart
+python run_fit.py --config config_amp.yml --save-init starts/init.json             # Dump the start
+python run_fit.py --config config_amp.yml --init starts/init.json --fit            # Replay that start
 ```
+
+Fixed / same / scaled parameters are declared in the config's `constrains:`
+block (`fix_var:`, `prefix_same:`, …) or through `fitter.set_fixed` (below).
 
 ### Python API
 
@@ -188,7 +191,7 @@ from tabpwa.amp_frac import AmplitudeFractions
 
 af = AmplitudeFractions(fitter, fit_result)
 
-# Fractions for two subsets of partial waves (single 3‑point or analytical sweep)
+# Fractions for two subsets of partial waves (single 3-point or analytical sweep)
 vals, errs = af.fractions([[0,1,2], [3,4,5]])
 
 # Custom denominator
@@ -356,7 +359,6 @@ All benchmarks on **NVIDIA GeForce RTX 3070 Ti Laptop GPU** (events/sec, higher 
 | **NumPy f64** CPU | 6.1K | 8.2K | 6.3K | 4.5K | 1× |
 | **CUDA f64 v2** GPU | 72K | 114K | 176K | 188K | **42×** |
 | **CUDA f64 v3** GPU | 84K | 140K | 172K | 186K | **41×** |
-| **CUDA f64 v3_split** GPU | 104K | 220K | 267K | 322K | **72×** |
 | **CUDA f64 v3_sparse** GPU | **115K** | **363K** | **559K** | **715K** | **159×** |
 | **CUDA f32 v3** GPU | 138K | 349K | 504K | 625K | 139× |
 | **CUDA f32 v2** GPU | 140K | 370K | 691K | 801K | **178×** |
@@ -368,7 +370,6 @@ All benchmarks on **NVIDIA GeForce RTX 3070 Ti Laptop GPU** (events/sec, higher 
 | **NumPy f64** CPU | 163 ms | 1× |
 | **CUDA f64 v2** GPU | 7.4 ms | 22× |
 | **CUDA f64 v3** GPU | 6.1 ms | 27× |
-| **CUDA f64 v3_split** GPU | 3.7 ms | 44× |
 | **CUDA f64 v3_sparse** GPU | **1.8 ms** | **91×** |
 | **CUDA f32 v3** GPU | 2.1 ms | 78× |
 | **CUDA f32 v2** GPU | **1.5 ms** | **109×** |
@@ -380,7 +381,6 @@ All benchmarks on **NVIDIA GeForce RTX 3070 Ti Laptop GPU** (events/sec, higher 
   - Sparse scatter/gather replaces 99.5%-sparse matrix_gamma matmul (62208 FMAs → 288 ops)
   - FP32 FA (angular factor) + float momentum/angle storage for bandwidth savings
   - Full FP64 precision for g0/m0/BW computation
-- **CUDA f64 v3_split** is the baseline split-kernel: 72× vs NumPy
 - **CUDA v3_sparse** outperforms **CUDA f32 v3** at large batch sizes (715K vs 625K eve/s at 10K)
 - Custom CUDA kernels outperform ONNX because they are purpose-built for this computation
 - ONNX model is built **in-memory** from kernel config — no pre-exported `.onnx` file needed
@@ -407,7 +407,7 @@ Implementations: **NumpyKernel** (reference), **CUDAKernelV3/V2** (f64/f32),
 
 ### 2. Backend — standard interface around a kernel
 
-Wraps a kernel with a uniform API for the Fitter. Handles batching, `return_p` semantics, and optional pre‑computation (e.g. Gram matrices for IntegratedBackend).
+Wraps a kernel with a uniform API for the Fitter. Handles batching, `return_p` semantics, and optional pre-computation (e.g. Gram matrices for IntegratedBackend).
 
 ```python
 class _CUDABackend(ComputeBackend):   # cuda/backends.py
@@ -417,7 +417,7 @@ class _CUDABackend(ComputeBackend):   # cuda/backends.py
 ```
 
 All CUDA backends share `_CUDABackend` — each subclass just selects which kernel to wrap.
-**IntegratedBackend** adds Gram‑matrix based norm for O(n²) instead of O(N_phsp · n_wave).
+**IntegratedBackend** adds Gram-matrix based norm for O(n²) instead of O(N_phsp · n_wave).
 
 ### 3. Fitter — orchestrator with constraint pipeline
 
@@ -441,10 +441,10 @@ Handle:         Backend returns a handle (numpy dict or CUDA DataHandle)
 Compute:        Kernel reads arrays/handle, produces Q, grads, P
 ```
 
-- **NumPy**: `load_data` is a no‑op — returns the dict itself (zero copy).
+- **NumPy**: `load_data` returns a `PlainHandle` — a `dict` subclass over a shallow copy, zero copy, with a no-op `free()`.
 - **CUDA**: `load_data` uploads to GPU, returns a `DataHandle` (GPU pointer).
 - **IntegratedBackend**: wraps the phsp `handle` in a `_PhspBundle` and builds
-  Gram matrices lazily via `ensure_gram`, avoiding a redundant GPU re‑upload.
+  Gram matrices lazily via `ensure_gram`, avoiding a redundant GPU re-upload.
 
 ### Pipeline
 
@@ -466,29 +466,14 @@ apply_bounds → to_dict → resolve → build_ck  (constraint chain)
 
 ### Registered backends
 
-| Name | Backend class | Precision | Model scope |
-|------|:-------------|:---------:|:-----------:|
-| `numpy` | NumpyBackend | f64 CPU reference | `flavour_tag_mix` |
-| `cuda_v3` / `cuda64_v3` / `cuda` | CUDABackendV3 | f64 | `flavour_tag_mix` (`"default"`) |
-| `cuda_v3_cache` | CUDABackendV3Cache | f64 | `flavour_tag_mix` (integrated base default) |
-| `cuda_v3_sparse` | CUDABackendV3Sparse | f64 (fp32 FA) | `flavour_tag_mix` |
-| `cuda_v3_ampcache` | CUDABackendV3AmpCache | f64 | `flavour_tag_mix` |
-| `cuda32_v3` | CUDABackendV3F32 | f32 | `flavour_tag_mix` |
-| `cuda_mixed_v3` | CUDABackendV3Mixed | f32+f64 | `flavour_tag_mix` |
-| `cuda_v2` / `cuda64_v2` | CUDABackendV2 | f64 | `flavour_tag_mix` |
-| `cuda32_v2` | CUDABackendV2F32 | f32 | `flavour_tag_mix` |
-| `integrated` | IntegratedBackend | base‑dependent | `flavour_tag_mix` |
-| `onnx` / `onnx_cpu` / `onnx_cuda` | ONNXBackend | f32 | `flavour_tag_mix` |
-| `numpy_pwa` | NumpyPWABackend | f64 CPU reference | `pwa` |
-| `cuda_v4_pwa` | CUDABackendV4PWA | f64 | `pwa` (`"default"`) |
-| `cuda_v4_pwa_cache` / `cuda32_v4_pwa_cache` | CUDABackendV4PWACache / …Cache32 | f64 (f32 cache) | `pwa` |
-| `cuda_v5_pwa` | CUDABackendV5PWA | f64 (group-log NLL) | `pwa` |
-| `integrated_pwa` | IntegratedPWABackend | base‑dependent | `pwa` |
-| `cpu_v3` / `cpu64_v3` | CPUBackendV3 | f64 (C + OpenMP + AVX2) | `flavour_tag_mix` |
-| `shard` | ShardBackend | multi‑process | universal (`model=None`) |
-
-Each model resolves a `"default"` when no backend is given: `cuda_v3` for
-`flavour_tag_mix`, `cuda_v4_pwa` for `pwa`.
+The **authoritative catalog** (every registered backend, its model, its tags
+and its class) is generated from the registries: see
+[`docs/generated/backends_index.md`](docs/generated/backends_index.md) (built
+with the docs; the source is `docs/_ext/model_index.py`).  Each model resolves
+a `"default"` when no backend is given (`cuda_v3` for `flavour_tag_mix`,
+`cuda_v4_pwa` for `pwa`); capability tags are declared at registration and are
+what `backend: auto` and the test suite select by — see
+[`docs/guides/backends.md`](docs/guides/backends.md).
 
 ### Result persistence
 

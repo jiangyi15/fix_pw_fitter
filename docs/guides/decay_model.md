@@ -27,7 +27,7 @@ silent.
     only to a final-state particle; the particle owns `_decays`), so
     `helicity_rows` reads a property instead of testing internals.
   * `helicity_rows(decay)` and `cg_matrix(decay, ls_list)` — the LS → helicity
-    matrix `M[(l,s),(λ1,λ2)] = sqrt((2l+1)/(2Ja+1))·<J1λ1;J2−λ2|sδ>·<l0;sδ|Jaδ>`,
+    matrix `M[(l,s),(λ1,λ2)] = sqrt((2l+1)/(2Ja+1))·⟨J1λ1;J2−λ2|sδ⟩·⟨l0;sδ|Jaδ⟩`,
     one implementation shared by `ls_selector_qr` and the transform.
   * `DecayHelicityTransform` — the per-decay `H → g_ls` transform
     (`g = A⁻¹H` on `rank` independent rows; `A⁻ᵀ` backward; `to_dict` is the

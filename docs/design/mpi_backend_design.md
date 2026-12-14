@@ -227,9 +227,9 @@ P      = allgather(P_r)                           # ONLY when return_p
    ``mpiexec`` plus a command channel.  Either needs a command channel and
    either data shipping or a prepared file, and it loses the "every rank runs
    the same deterministic program" simplicity that makes the current reduction
-   and failure model defensible — it becomes shard-over-MPI.  Against that: the
-   the only package-level difference left is the launcher line
-   is one launcher line.  Recommendation: do NOT build the driver/worker mode
+   and failure model defensible — it becomes shard-over-MPI.  Against that:
+   the only package-level difference left is one launcher line.
+   Recommendation: do NOT build the driver/worker mode
    unless a user with no scheduler has to start fits from a notebook; the
    prepared-artifact workflow (§4 option B) plus ``srun``/``mpiexec`` covers the
    batch case.

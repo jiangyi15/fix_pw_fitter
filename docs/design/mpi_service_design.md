@@ -192,21 +192,8 @@ It does not expose a rank.
    whether `srun` (not `mpiexec`) should ever be launched by the service.
 7. **Windows**: no `socketpair`/`fork` assumptions; v1 is POSIX.
 
-## 14. Implementation (shipped vs open)
+## 14. Implementation status
 
-```
-src/tabpwa/mpi_worker.py            worker entry: handshake + command loop; builds
-                                    the ORDINARY `mpi` backend on every rank and
-                                    forwards load/compute/free to it
-src/tabpwa/backends/mpi_service_backend.py
-                                    driver side: lazy Popen, envelope over the pipe,
-                                    lifecycle/reaper, no mpi4py import
-tests/test_mpi_service.py           handshake; ship vs reference parity against the
-                                    local backend; a fit's NLL; child death raises;
-                                    nesting refused; no mpi4py/rank in the parent
-```
-
-Shipped in v1: the socket channel, the handshake, `ship` loading, `compute`,
-`free`, `shutdown`, the nesting refusal, the atexit reaper, and the gates above
-except the reference-load one (that path is still open).  As built:
-`docs/guides/mpi_service.md`.
+Implemented in v1, except the reference-load path (still open).  The file and
+gate inventory, measurements and limits are the implementation guide's:
+[`../guides/mpi_service.md`](../guides/mpi_service.md).

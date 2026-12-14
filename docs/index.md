@@ -25,6 +25,7 @@ guides/parameter_transforms
 guides/preprocess
 guides/fwd
 guides/joint_fit
+guides/likelihood_notes
 guides/toy
 guides/monitor
 guides/path_map

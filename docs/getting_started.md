@@ -78,6 +78,16 @@ declared at registration and are what tests and `auto` select by — see
   [`guides/slurm.md`](guides/slurm.md);
 - building and packaging: [`guides/build.md`](guides/build.md).
 
+## Building these docs
+
+```bash
+pip install -e ".[docs]"
+sphinx-build -b html -W docs docs/_build     # or: make -C docs html
+```
+
+`docs/generated/` is written by the build (models, backends and their figures);
+it is git-ignored.
+
 ## Tests and benchmarks
 
 ```bash

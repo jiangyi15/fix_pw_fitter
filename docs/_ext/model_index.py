@@ -44,7 +44,7 @@ def _slug(name):
 
 
 def _summary(cls):
-    doc = (cls.__doc__ or "").strip()
+    doc = _docstring(cls)
     if not doc:
         return "—"
     first = re.sub(r"`+", "", doc.splitlines()[0]).strip().rstrip("\\")
@@ -96,8 +96,14 @@ def _strip_script_block(doc):
     return doc
 
 
+#: RST Python-domain roles.  With no intersphinx/autodoc targets they would
+#: render as dead cross-references, so the pages show them as plain code.
+_ROLE = re.compile(r":(?:class|func|meth|attr|mod|data|const):`~?([^`]+)`")
+
+
 def _docstring(cls):
-    return _strip_script_block((cls.__doc__ or "").strip())
+    doc = _strip_script_block((cls.__doc__ or "").strip())
+    return _ROLE.sub(lambda m: f"``{m.group(1)}``", doc)
 
 
 def collect_models():
@@ -318,7 +324,7 @@ def render_backend_page(model, name, cls, tags):
     doc = _docstring(cls)
     if doc:
         fence = _fence(doc)
-        body += f"\n## Documentation\n\n{fence}text\n{doc}\n{fence}\n"
+        body += f"\n## Documentation\n\n{fence}{{eval-rst}}\n{doc}\n{fence}\n"
     return body
 
 
