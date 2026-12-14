@@ -227,9 +227,69 @@ class _IepsBasis:
 
 @register_model("kmatrix_n_ieps")
 class KMatrixNIepsModel(_IepsBasis, KMatrixNModel):
-    """``kmatrix_n`` + the ``iε`` pole prescription (``ρ = phase_space``)."""
+    """``kmatrix_n`` + the ``iε`` pole prescription (``ρ = phase_space``).
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'kmatrix_n_ieps', 'mass': 0.775, 'width': 0.1, 'mass_list': [0.775, 1.2], 'width_list': [0.1, 0.2]}
+
+        ax = tabpwa.plot_model(
+            "kmatrix_n_ieps",
+            config=particle,
+            label='widths [0.1, 0.2] (default)',
+        )
+        tabpwa.plot_model(
+            "kmatrix_n_ieps",
+            ax=ax,
+            config={**particle, 'width_list': [0.2, 0.05]},
+            label='widths [0.2, 0.05]',
+        )
+        tabpwa.plot_model(
+            "kmatrix_n_ieps",
+            ax=ax,
+            config={**particle, 'mass_list': [0.775, 1.6]},
+            label='poles [0.775, 1.6]',
+        )
+
+        plt.show()
+
+    """
 
 
 @register_model("kmatrix_n_gs_ieps")
 class KMatrixNGSIepsModel(_IepsBasis, KMatrixNGSModel):
-    """``kmatrix_n_gs`` + the ``iε`` pole prescription (``ρ = gs_unit``)."""
+    """``kmatrix_n_gs`` + the ``iε`` pole prescription (``ρ = gs_unit``).
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'kmatrix_n_gs_ieps', 'mass': 0.775, 'width': 0.1, 'mass_list': [0.775, 1.2], 'width_list': [0.1, 0.2]}
+
+        ax = tabpwa.plot_model(
+            "kmatrix_n_gs_ieps",
+            config=particle,
+            label='widths [0.1, 0.2] (default)',
+        )
+        tabpwa.plot_model(
+            "kmatrix_n_gs_ieps",
+            ax=ax,
+            config={**particle, 'width_list': [0.2, 0.05]},
+            label='widths [0.2, 0.05]',
+        )
+        tabpwa.plot_model(
+            "kmatrix_n_gs_ieps",
+            ax=ax,
+            config={**particle, 'mass_list': [0.775, 1.6]},
+            label='poles [0.775, 1.6]',
+        )
+
+        plt.show()
+
+    """

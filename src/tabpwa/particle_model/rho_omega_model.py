@@ -34,6 +34,26 @@ class RhoOmegaModel(GSModelBase, FixedShapeModel):
     """GS ρ(770) × BW ω(782) interference lineshape.
 
     ``fixed_shape(m)`` returns the product GS(m)·BW(m).
+
+    .. plot-script::
+
+        import numpy as np
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        m = np.linspace(0.6, 0.95, 900)   # dense window: the resonance is narrow
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'RhoOmega', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "RhoOmega",
+            config=particle,
+            m=m,
+        )
+
+        plt.show()
+
     """
 
     def fixed_shape(self, m):

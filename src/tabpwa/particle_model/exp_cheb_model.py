@@ -123,7 +123,25 @@ class ExpChebWeights(Transform):
 
 @register_model("ExpCheb")
 class ExpChebModel(BasisModel):
-    """``exp(-k(m² − m0²))`` as ``Σ_n w_n(k, m0)·T_n(t) / 1`` (see the module)."""
+    """``exp(-k(m² − m0²))`` as ``Σ_n w_n(k, m0)·T_n(t) / 1`` (see the module).
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'ExpCheb', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "ExpCheb",
+            config=particle,
+        )
+
+        plt.show()
+
+    """
 
     def __init__(self, name, **kwargs):
         super().__init__(name, **kwargs)

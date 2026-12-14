@@ -324,12 +324,13 @@ class SplineKModel(BaseModel):
     - ``KToSplineWeightsTransform`` mapping k -> spline basis weights
 
     Parameters (from YAML config):
-        mass        -- nominal mass (m_0)
-        width       -- reference g_0 (default 1.0)
-        k           -- initial/default k value (default 1.0)
-        k_range     -- [k_min, k_max] (default [0.1, 5.0])
-        n_interp    -- spline interpolation points (default 50)
-        bc_type     -- spline boundary condition (default ``"not-a-knot"``)
+
+    - ``mass`` — nominal mass (m_0)
+    - ``width`` — reference g_0 (default 1.0)
+    - ``k`` — initial/default k value (default 1.0)
+    - ``k_range`` — [k_min, k_max] (default [0.1, 5.0])
+    - ``n_interp`` — spline interpolation points (default 50)
+    - ``bc_type`` — spline boundary condition (default ``"not-a-knot"``)
     """
 
     def amplitude_k(self, m, k):
@@ -427,19 +428,35 @@ class ExpSplineModel(SplineKModel):
     between grid points.
 
     Parameters (from YAML config):
-        mass        -- nominal mass (m_0)
-        width       -- reference g_0 (default 1.0)
-        k           -- initial/default k value (default 1.0)
-        k_range     -- [k_min, k_max] (default [0.1, 5.0])
-        n_interp    -- spline interpolation points (default 50)
-        bc_type     -- spline boundary condition (default ``\"not-a-knot\"``)
-        pure_exp    -- default False (current version, legacy
-                       width-normalised gamma, unchanged behaviour);
-                       set True for the exact exp(-k(m^2-m_0^2))
-                       amplitude for any width.  With ``pure_exp``
-                       unset/false and width != 1 the width reshapes
-                       the tail and a warning is emitted.
-                       NOTE: will default to true in the next version.
+
+    - ``mass`` — nominal mass (m_0)
+    - ``width`` — reference g_0 (default 1.0)
+    - ``k`` — initial/default k value (default 1.0)
+    - ``k_range`` — [k_min, k_max] (default [0.1, 5.0])
+    - ``n_interp`` — spline interpolation points (default 50)
+    - ``bc_type`` — spline boundary condition (default ``"not-a-knot"``)
+    - ``pure_exp`` — default False (current version: the legacy
+      width-normalised gamma, unchanged); set True for the exact
+      exp(-k(m^2-m_0^2)) amplitude at any width.  With ``pure_exp``
+      false and width != 1 the width reshapes the tail and a
+      warning is emitted.  NOTE: will default to true in the next
+      version.
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'ExpSpline', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "ExpSpline",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def amplitude_k(self, m, k):

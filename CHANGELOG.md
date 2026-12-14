@@ -48,6 +48,18 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
   Fixture
   `tests/test_decay_model.py`.
 
+- **`tabpwa.plot_model` / `model_curve` / `plot_argand` / `plot_intensity`**
+  (`particle_model.plotting`): illustrative **Argand** + intensity plots of a
+  registered particle model.  The input is the particle's normal config entry
+  (`config={"model": "BW", "mass": 0.775, "width": 0.1}`) or a whole config;
+  the common parts (`DEFAULT_CONFIG`: the `res -> pip pim` decay and the
+  daughter masses) keep their defaults, so `q0` is built exactly as a
+  `Fitter` builds it.  `plot_model` returns a `ModelPlot` handle
+  (`.argand`, `.intensity`, `.figure`), so comparing settings or models is one
+  more call with `ax=` on it.  Each particle model's `__doc__` carries the
+  script that draws its documentation figure (`.. plot-script::`), which the
+  docs build runs and shows on the page.
+
 - `ls_selector: qr` — a per-decay kwarg (`A: [B, C, {ls_selector: qr}]`) that
   keeps only an INDEPENDENT LS basis.  `decay_tree.ls_selector_qr` builds the
   LS → helicity matrix (the `g_ls` pre-factor) and keeps the pivot columns of

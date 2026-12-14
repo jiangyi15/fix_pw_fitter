@@ -154,6 +154,29 @@ class SplineCIdx(BasisModel):
     ``bc_type``/``with_bound``, the ``c`` = COMPLEX convention, the
     denominator ``[1]`` consequence, the gauge and the tabulation caveat).
     The row family is :meth:`_rows` (one method, solved once at construction).
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        particle = {'model': 'spline_c_idx', 'mass': 0.775, 'width': 0.1,
+                    'points': [0.4, 0.6, 0.8, 1.0, 1.2]}
+        ax = tabpwa.plot_model(
+            "spline_c_idx", config=particle,
+            params={'spline_c_idx_point_1': 1.0,
+                    'spline_c_idx_point_2': -0.5,
+                    'spline_c_idx_point_3': 0.3},
+            label='knot values 1, -0.5, 0.3')
+        tabpwa.plot_model(
+            "spline_c_idx", ax=ax, config=particle,
+            params={'spline_c_idx_point_1': 0.5,
+                    'spline_c_idx_point_2': 0.5,
+                    'spline_c_idx_point_3': 0.5},
+            label='knot values 0.5, 0.5, 0.5')
+
+        plt.show()
+
     """
 
     def __init__(self, name, **kwargs):

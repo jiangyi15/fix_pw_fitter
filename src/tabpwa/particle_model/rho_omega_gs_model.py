@@ -173,6 +173,41 @@ class RhoOmegaGSModel(GSModelBase):
         d            -- Blatt-Weisskopf radius (default 3.0)
         daug2Mass    -- first daughter mass (default pi+, 0.13957039)
         daug3Mass    -- second daughter mass (default pi0, 0.1349768)
+
+    .. plot-script::
+
+        import numpy as np
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        m = np.linspace(0.6, 0.95, 900)   # dense window: the resonance is narrow
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'RhoOmegaGS', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "RhoOmegaGS",
+            config=particle,
+            m=m,
+            label='width = 0.1',
+        )
+        tabpwa.plot_model(
+            "RhoOmegaGS",
+            ax=ax,
+            config={**particle, 'width': 0.05},
+            m=m,
+            label='width = 0.05',
+        )
+        tabpwa.plot_model(
+            "RhoOmegaGS",
+            ax=ax,
+            config={**particle, 'width': 0.2},
+            m=m,
+            label='width = 0.2',
+        )
+
+        plt.show()
+
     """
 
     _DEF_MASS = 0.775

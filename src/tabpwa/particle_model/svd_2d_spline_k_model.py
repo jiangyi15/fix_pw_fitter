@@ -372,6 +372,23 @@ class Exp2DSplineSVDModel(SVDSplineKModel2D):
             n_a: 12
             n_b: 12
             n_reduce: 18
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'Exp2DSplineSVD', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "Exp2DSplineSVD",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def gamma_k(self, m, a, b):

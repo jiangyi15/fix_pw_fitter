@@ -296,6 +296,7 @@ class CKMatrixModelV2(BaseModel):
     Optional *ref_file*: a JSON file with parameter values. When provided,
     g_ls values are taken from the file and the transform has no free
     inputs — gamma is computed from fixed reference values directly.
+
     """
 
     def __init__(self, name, **kwargs):
@@ -442,6 +443,7 @@ class CKMatrixModelV2Sqrt(CKMatrixModelV2):
     folding the ``--w-1m`` weight of the lineshape calculators into
     the model).  Equivalent to ``ck_matrix_v2`` with
     ``divide_sqrt_s: true``.
+
     """
 
     def __init__(self, name, **kwargs):

@@ -60,6 +60,35 @@ class FlatteCModel(BaseModel):
 
     Optional YAML args:
         g_i:  coupling constant for channel i (default 0.1)
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'FlatteC', 'mass': 0.775, 'width': 0.1, 'mass_list': [[0.1396, 0.1396], [0.1396, 0.5478]]}
+
+        ax = tabpwa.plot_model(
+            "FlatteC",
+            config=particle,
+            label='g0 = 1 (default)',
+        )
+        tabpwa.plot_model(
+            "FlatteC",
+            ax=ax,
+            config={**particle, 'g_0': 0.5},
+            label='g0 = 0.5',
+        )
+        tabpwa.plot_model(
+            "FlatteC",
+            ax=ax,
+            config={**particle, 'g_0': 2.0},
+            label='g0 = 2',
+        )
+
+        plt.show()
+
     """
 
     def get_defaults(self):
@@ -102,7 +131,7 @@ class FlatteGenModel(BaseModel):
     with the complex breakup momentum
 
         qᵢ = √((m²-(mᵢ₁+mᵢ₂)²)(m²-(mᵢ₁-mᵢ₂)²))/(2m)   (above threshold)
-        qᵢ = i·√(|…|)/(2m)                              (below threshold)
+        qᵢ = i·√(\|…\|)/(2m)                              (below threshold)
 
     and ``qᵢ₀`` the same quantity evaluated at the **reference** mass
     ``m₀_ref`` (the config's ``mass:``, default 0.775).  ``FlatteGen``
@@ -152,6 +181,35 @@ class FlatteGenModel(BaseModel):
     provided: the kernel denominator is linear in the couplings
     (``Σ gᵢ·gammaᵢ``), so a squared coupling cannot be expressed through
     the shared gamma table — it would need a kernel change.
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'FlatteGen', 'mass': 0.775, 'width': 0.1, 'mass_list': [[0.1396, 0.1396], [0.1396, 0.5478]]}
+
+        ax = tabpwa.plot_model(
+            "FlatteGen",
+            config=particle,
+            label='g0 = 1 (default)',
+        )
+        tabpwa.plot_model(
+            "FlatteGen",
+            ax=ax,
+            config={**particle, 'g_0': 0.5},
+            label='g0 = 0.5',
+        )
+        tabpwa.plot_model(
+            "FlatteGen",
+            ax=ax,
+            config={**particle, 'g_0': 2.0},
+            label='g0 = 2',
+        )
+
+        plt.show()
+
     """
 
     def __init__(self, name, im_sign=-1, l_list=None, has_bprime=True,

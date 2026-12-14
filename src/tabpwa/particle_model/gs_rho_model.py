@@ -247,6 +247,36 @@ class GSRhoModel(GSModelBase):
         d             — impact parameter in GeV⁻¹ (default 3.0)
         daug2Mass     — first daughter mass (default π⁺, 0.13957039)
         daug3Mass     — second daughter mass (default π⁰, 0.1349768)
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'GS_rho', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "GS_rho",
+            config=particle,
+            label='width = 0.1',
+        )
+        tabpwa.plot_model(
+            "GS_rho",
+            ax=ax,
+            config={**particle, 'width': 0.05},
+            label='width = 0.05',
+        )
+        tabpwa.plot_model(
+            "GS_rho",
+            ax=ax,
+            config={**particle, 'width': 0.2},
+            label='width = 0.2',
+        )
+
+        plt.show()
+
     """
 
     def get_defaults(self):

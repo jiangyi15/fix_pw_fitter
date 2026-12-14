@@ -297,13 +297,28 @@ class BWRModel(BaseModel):
     which matches the BWR denominator.
 
     Parameters from YAML config:
-        mass          — pole mass m₀
-        width         — nominal width g₀
-        L             — orbital angular momentum
-                        (default: min(decay[0].get_ls_list()))
-        d             — impact parameter in GeV⁻¹ (default 3.0)
-        daug2Mass     — first daughter mass (required if no decay tree)
-        daug3Mass     — second daughter mass (required if no decay tree)
+
+    - ``mass`` — pole mass m₀
+    - ``width`` — nominal width g₀
+    - ``L`` — orbital angular momentum (default: the decay tree's)
+    - ``d`` — impact parameter in GeV⁻¹ (default 3.0)
+    - ``daug2Mass`` / ``daug3Mass`` — daughter masses (the decay tree
+      otherwise supplies them)
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        particle = {"model": "BWR", "mass": 0.775, "width": 0.1}
+        ax = tabpwa.plot_model("BWR", config=particle,
+                               label="width = 0.1 (default)")
+        for width, label in ((0.05, "width = 0.05"), (0.2, "width = 0.2")):
+            ax = tabpwa.plot_model("BWR",
+                                   config={**particle, "width": width},
+                                   ax=ax, label=label)
+
+        plt.show()
     """
 
     def get_defaults(self):
@@ -342,6 +357,22 @@ class BWRSModel(BWRModel):
     likelihood reparametrised so the fitted width is directly the
     physical width at m0 instead of the width at the fixed reference
     mass.  See :class:`WidthTransform`.
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        particle = {"model": "BWRS", "mass": 0.775, "width": 0.1}
+        ax = tabpwa.plot_model("BWRS", config=particle,
+                               label="width = 0.1 (default)")
+        for width, label in ((0.05, "width = 0.05"), (0.2, "width = 0.2")):
+            ax = tabpwa.plot_model("BWRS",
+                                   config={**particle, "width": width},
+                                   ax=ax, label=label)
+
+        plt.show()
+
     """
 
     def get_gamma_name(self):

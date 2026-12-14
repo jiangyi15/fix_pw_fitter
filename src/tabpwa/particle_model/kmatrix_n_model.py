@@ -333,6 +333,35 @@ class KMatrixNModel(BasisModel):
     ``Re ρ(m_i)`` normalisation, and ``L`` defaults to
     :meth:`BasisModel.default_L` — the lowest partial wave of the particle's
     own decay.  See the module docstring for the algebra.
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'kmatrix_n', 'mass': 0.775, 'width': 0.1, 'mass_list': [0.775, 1.2], 'width_list': [0.1, 0.2]}
+
+        ax = tabpwa.plot_model(
+            "kmatrix_n",
+            config=particle,
+            label='widths [0.1, 0.2] (default)',
+        )
+        tabpwa.plot_model(
+            "kmatrix_n",
+            ax=ax,
+            config={**particle, 'width_list': [0.2, 0.05]},
+            label='widths [0.2, 0.05]',
+        )
+        tabpwa.plot_model(
+            "kmatrix_n",
+            ax=ax,
+            config={**particle, 'mass_list': [0.775, 1.6]},
+            label='poles [0.775, 1.6]',
+        )
+
+        plt.show()
+
     """
 
     def __init__(self, name, **kwargs):
@@ -758,6 +787,35 @@ class KMatrixNGSModel(KMatrixNModel):
     already carrying ``1/M``), and the ``2N+1`` rows, the ``N`` numerator
     heads, the polynomial weights, the ``mass_list``/``width_list`` pole list and the
     transform are the parent's.
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'kmatrix_n_gs', 'mass': 0.775, 'width': 0.1, 'mass_list': [0.775, 1.2], 'width_list': [0.1, 0.2]}
+
+        ax = tabpwa.plot_model(
+            "kmatrix_n_gs",
+            config=particle,
+            label='widths [0.1, 0.2] (default)',
+        )
+        tabpwa.plot_model(
+            "kmatrix_n_gs",
+            ax=ax,
+            config={**particle, 'width_list': [0.2, 0.05]},
+            label='widths [0.2, 0.05]',
+        )
+        tabpwa.plot_model(
+            "kmatrix_n_gs",
+            ax=ax,
+            config={**particle, 'mass_list': [0.775, 1.6]},
+            label='poles [0.775, 1.6]',
+        )
+
+        plt.show()
+
     """
 
     _L_FALLBACK = 1

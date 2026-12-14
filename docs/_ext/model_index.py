@@ -20,7 +20,10 @@ same function so the gate does not need a full Sphinx build.
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
+import warnings
 from pathlib import Path
 
 __all__ = ["collect_models", "render_index", "render_page", "write_generated",
@@ -55,8 +58,46 @@ def _fence(text):
     return "`" * max(4, (max(runs) + 1) if runs else 4)
 
 
+_SCRIPT_MARKER = ".. plot-script::"
+
+
+def _plot_script(cls):
+    """The python script from the class docstring's ``.. plot-script::``."""
+    import textwrap
+
+    doc = cls.__doc__ or ""
+    lines = doc.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip() != _SCRIPT_MARKER:
+            continue
+        base = len(line) - len(line.lstrip())
+        body = []
+        for nxt in lines[i + 1:]:
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= base:
+                break
+            body.append(nxt)
+        script = textwrap.dedent("\n".join(body)).strip()
+        return script or None
+    return None
+
+
+def _strip_script_block(doc):
+    """The docstring without its ``.. plot-script::`` section."""
+    lines = doc.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip() != _SCRIPT_MARKER:
+            continue
+        base = len(line) - len(line.lstrip())
+        j = i + 1
+        while j < len(lines) and (not lines[j].strip()
+                                  or len(lines[j]) - len(lines[j].lstrip()) > base):
+            j += 1
+        return "\n".join(lines[:i] + lines[j:]).strip()
+    return doc
+
+
 def _docstring(cls):
-    return (cls.__doc__ or "").strip()
+    return _strip_script_block((cls.__doc__ or "").strip())
 
 
 def collect_models():
@@ -98,9 +139,27 @@ def render_page(kind, name, cls):
         f"| module | `{cls.__module__}` |\n"
     )
     doc = _docstring(cls)
+    body += "\n## Documentation\n\n"
     if doc:
-        fence = _fence(doc)
-        body += f"\n## Documentation\n\n{fence}text\n{doc}\n{fence}\n"
+        # The docstrings are RST: render them, so `.. math::`, roles and lists
+        # are real nodes instead of a verbatim fence.
+        fence = _fence(doc)          # longer than any backtick run inside
+        body += f"{fence}{{eval-rst}}\n{doc}\n{fence}\n"
+    if kind == "particle":
+        script = _plot_script(cls)
+        if script is None:
+            body += ("\nNo default plot: this model's documentation has no "
+                     "``.. plot-script::`` block.\n")
+        else:
+            body += ("\n### Plot\n\n"
+                     f":::{{figure}} ../../argand/{_slug(name)}.svg\n"
+                     f":alt: Argand and intensity of {name}\n"
+                     ":width: 100%\n\n"
+                     f"Argand (``Re A`` vs ``Im A``) and intensity ``|A|²`` "
+                     f"of ``{name}``; the circles mark the low-mass end, the "
+                     "squares the high-mass end.\n:::\n")
+            body += ("\n### Plot script\n\n```python\n"
+                     f"{script}\n```\n")
     body += _defaults_block(cls)
     return body
 
@@ -160,11 +219,16 @@ def _prune(directory, expected):
             d.rmdir()
 
 
-def write_generated(docs_dir):
-    """Write the model/backend index and one page per entry under *docs_dir*."""
+def write_generated(docs_dir, plots=True):
+    """Write the model/backend index and one page per entry under *docs_dir*.
+
+    *plots* also runs each model's own docstring plot script (slow).
+    """
     records = collect_models()
     root = Path(docs_dir) / "generated"
     (root / "models").mkdir(parents=True, exist_ok=True)
+    if plots:
+        _write_argand(root, records)
     _write(root / "models_index.md", render_index(records))
     expected = set()
     for kind, name, cls in records:
@@ -256,6 +320,53 @@ def render_backend_page(model, name, cls, tags):
         fence = _fence(doc)
         body += f"\n## Documentation\n\n{fence}text\n{doc}\n{fence}\n"
     return body
+
+
+def _write_argand(root, records):
+    """Run each model's ``.. plot-script::`` (deterministic SVG bytes)."""
+    import io
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from tabpwa.particle_model.plotting import ModelPlot
+
+    out = root / "argand"
+    out.mkdir(parents=True, exist_ok=True)
+    written = set()
+    for kind, name, cls in records:
+        if kind != "particle":
+            continue
+        script = _plot_script(cls)
+        if script is None:
+            continue
+        namespace = {"__name__": f"plot_{_slug(name)}"}
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as workdir:
+            os.chdir(workdir)            # a script may write a table file
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    exec(compile(script, f"<plot {name}>", "exec"), namespace)
+            finally:
+                os.chdir(here)
+        plot = namespace.get("ax")
+        if not isinstance(plot, ModelPlot):
+            raise TypeError(f"{name}: the plot script must leave its axes in "
+                            f"`ax` (a ModelPlot from tabpwa.plot_model)")
+        fig = plot.figure
+        fig.tight_layout()
+        buffer = io.BytesIO()
+        with matplotlib.rc_context({"svg.hashsalt": "tabpwa"}):
+            fig.savefig(buffer, format="svg", metadata={"Date": None})
+        plt.close(fig)
+        path = out / f"{_slug(name)}.svg"
+        _write(path, buffer.getvalue().decode("utf-8"))
+        written.add(path)
+    for stale in sorted(out.glob("*.svg")):
+        if stale not in written:
+            stale.unlink()
 
 
 def _write_backends(root):

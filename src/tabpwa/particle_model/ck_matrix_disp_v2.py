@@ -350,6 +350,7 @@ class CKMatrixDispModelV2(BaseModel):
                       s     inf       gamma_i(sqrt(s'))
         RePi_i(s) = ----- int   ---------------------  ds'
                       pi   s_th      (s' - s) * s'
+
     """
 
     def __init__(self, name, **kwargs):

@@ -85,6 +85,18 @@ class BuggModel(BaseModel):
     Full energy-dependent width from the TFPWA reference implementation.
     All Bugg-specific parameters are hardcoded; only the pole mass
     (``mass``) needs to be set in YAML.
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        particle = {'model': 'Bugg', 'mass': 0.953, 'width': 1.0}
+        ax = tabpwa.plot_model("Bugg", config=particle)
+
+        plt.show()
+
     """
 
     def get_defaults(self):

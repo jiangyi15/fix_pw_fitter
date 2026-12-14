@@ -779,4 +779,34 @@ class DefaultBasisModel(BaseModel):
     ``tests/test_particle_basis.py::test_basis_default_matches_bw_bitwise``).
     It exists so a config can select the *default* basis explicitly
     (``model: basis``) — the reference case of the ``pwa_gen`` model.
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'basis', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "basis",
+            config=particle,
+            label='width = 0.1 (default)',
+        )
+        tabpwa.plot_model(
+            "basis",
+            ax=ax,
+            config={**particle, 'width': 0.05},
+            label='width = 0.05',
+        )
+        tabpwa.plot_model(
+            "basis",
+            ax=ax,
+            config={**particle, 'width': 0.2},
+            label='width = 0.2',
+        )
+
+        plt.show()
+
     """

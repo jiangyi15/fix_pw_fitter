@@ -169,6 +169,18 @@ class BSplineGammaModel(BaseModel):
     When using ``x_range`` + ``n_free``, breakpoints are placed so that
     the ``n_free`` interior basis functions cover ``[lo, hi]``.  The
     edge knots extend outside the range.
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        particle = {'model': 'BSpline', 'mass': 0.775, 'width': 0.1,
+                    'knots': [0.4, 0.6, 0.8, 1.0, 1.2], 'order': 3}
+        ax = tabpwa.plot_model("BSpline", config=particle)
+
+        plt.show()
+
     """
 
     def __init__(self, name, **kwargs):

@@ -407,6 +407,23 @@ class ExpSplineSVDModel(SVDSplineKModel):
             n_interp: 50
             n_reduce: 8
             n_mass_pts: 10000
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'ExpSplineSVD', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "ExpSplineSVD",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def amplitude_k(self, m, k):

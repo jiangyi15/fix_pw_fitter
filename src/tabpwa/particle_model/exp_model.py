@@ -41,6 +41,23 @@ class ExpModel(InterpKModel):
         k           -- initial/default k value (default 1.0)
         k_range     -- [k_min, k_max] (default [0.1, 5.0])
         n_interp    -- CR interpolation points (default 50)
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'Exp', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "Exp",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def amplitude_k(self, m, k):

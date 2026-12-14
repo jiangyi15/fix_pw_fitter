@@ -39,6 +39,8 @@ from .bw_form_factor import (
     register_barrier,
 )
 from . import build_defaults
+from .particle_model.plotting import (DEFAULT_CONFIG, ModelPlot, model_curve,
+                                      plot_argand, plot_intensity, plot_model)
 
 __all__ = [
     "__version__",
@@ -68,4 +70,10 @@ __all__ = [
     "build_barrier",
     "barrier_names",
     "build_defaults",
+    "DEFAULT_CONFIG",
+    "ModelPlot",
+    "model_curve",
+    "plot_argand",
+    "plot_intensity",
+    "plot_model",
 ]

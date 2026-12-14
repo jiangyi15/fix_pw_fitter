@@ -18,6 +18,36 @@ class BWModel(BaseModel):
     """Standard relativisitic Breit-Wigner lineshape.
 
     ``gamma(m) = 1``  (constant width).
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'BW', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "BW",
+            config=particle,
+            label='width = 0.1 (default)',
+        )
+        tabpwa.plot_model(
+            "BW",
+            ax=ax,
+            config={**particle, 'width': 0.05},
+            label='width = 0.05',
+        )
+        tabpwa.plot_model(
+            "BW",
+            ax=ax,
+            config={**particle, 'width': 0.2},
+            label='width = 0.2',
+        )
+
+        plt.show()
+
     """
 
 
@@ -127,6 +157,23 @@ class LinearShapeModel(FixedShapeModel):
             mass: 1.0
             k: 0.3
             model: linear
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'linear', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "linear",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def fixed_shape(self, m):
@@ -174,6 +221,22 @@ class OneModel(BaseModel):
 
     Mass and width are fixed by ``_FixMassWidthTransform`` so a config that
     names them keeps working; they only enter via ``gamma``.
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'one', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "one",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def get_defaults(self):
@@ -257,6 +320,23 @@ class SkipModel(BasisModel):
     On the plain ``pwa`` path this model has no running width, so the existing
     "declares no running width" guard refuses it — ``model: skip`` is
     ``pwa_gen`` only.
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'skip', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "skip",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
 
@@ -307,6 +387,22 @@ class DeltaModel(SkipModel):
     are BUILD-TIME constants.  A ``width`` in the config is IGNORED — a point
     has none — so a config written for a BW can switch models without editing
     two lines.
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'delta', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "delta",
+            config=particle,
+        )
+
+        plt.show()
+
     """
     pins_mass = True
 
@@ -413,6 +509,34 @@ class WidthLinearNPYModel(BaseModel):
             model: width_linear_npy
             file: /path/to/width_table.npy
             width_scale: True   # optional: normalise Im(Pi(m₀)) to 1
+
+    .. plot-script::
+
+        import numpy as np
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # a p-wave running width, written where the particle entry looks for it
+        m = np.linspace(0.3, 1.6, 240)
+        q = np.sqrt(np.clip(m ** 2 - 4 * 0.1396 ** 2, 0.0, None))
+        phase = (q / m) ** 3
+        phase = phase / np.interp(0.775, m, phase)
+        np.save("width_linear.npy",
+                np.stack([m, np.zeros_like(m), phase], axis=1))
+
+        particle = {'model': 'width_linear_npy', 'mass': 0.775,
+                    'width': 0.1, 'file': 'width_linear.npy'}
+        ax = tabpwa.plot_model("width_linear_npy", config=particle,
+                               label='width = 0.1 (default)')
+        tabpwa.plot_model("width_linear_npy", ax=ax,
+                          config={**particle, 'width': 0.05},
+                          label='width = 0.05')
+        tabpwa.plot_model("width_linear_npy", ax=ax,
+                          config={**particle, 'width': 0.2},
+                          label='width = 0.2')
+
+        plt.show()
+
     """
 
     def gamma(self, m):
@@ -447,6 +571,23 @@ class GaussianBasisModel(FixedShapeModel):
             mu: 0.5
             sigma: 0.2
             model: GaussianBasis
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'GaussianBasis', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "GaussianBasis",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def fixed_shape(self, m):
@@ -475,6 +616,23 @@ class BSplineBasisModel(FixedShapeModel):
             sigma: 0.3
             order: 3
             model: BSplineBasis
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'BSplineBasis', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "BSplineBasis",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def fixed_shape(self, m):

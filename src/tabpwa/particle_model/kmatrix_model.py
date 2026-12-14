@@ -82,6 +82,23 @@ class PipiSModel(FixedShapeModel):
     etaetaprime); default F-row is 0 (pipi).  The overall coupling is
     fitted via the CK product (g_ls); the shape itself carries no
     multiplicative constant.
+
+
+    .. plot-script::
+
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'pipi_swave', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "pipi_swave",
+            config=particle,
+        )
+
+        plt.show()
+
     """
 
     def __init__(self, name, **kwargs):

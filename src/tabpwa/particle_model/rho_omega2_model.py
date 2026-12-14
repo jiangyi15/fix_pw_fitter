@@ -168,6 +168,41 @@ class RhoOmega2Model(BaseModel):
         width        -- rho width, default 0.149
         mass2        -- omega mass, default 0.78266
         width2       -- omega width, default 0.00868
+
+    .. plot-script::
+
+        import numpy as np
+        import matplotlib.pyplot as plt
+        import tabpwa
+
+        m = np.linspace(0.6, 0.95, 900)   # dense window: the resonance is narrow
+
+        # the model-specific part of `particle.res`
+        particle = {'model': 'RhoOmega2', 'mass': 0.775, 'width': 0.1}
+
+        ax = tabpwa.plot_model(
+            "RhoOmega2",
+            config=particle,
+            m=m,
+            label='width = 0.1',
+        )
+        tabpwa.plot_model(
+            "RhoOmega2",
+            ax=ax,
+            config={**particle, 'width': 0.05},
+            m=m,
+            label='width = 0.05',
+        )
+        tabpwa.plot_model(
+            "RhoOmega2",
+            ax=ax,
+            config={**particle, 'width': 0.2},
+            m=m,
+            label='width = 0.2',
+        )
+
+        plt.show()
+
     """
 
     _DEF_MASS = 0.775
