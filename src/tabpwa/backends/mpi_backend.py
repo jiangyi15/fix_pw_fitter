@@ -35,10 +35,10 @@ rows, a broken local build) would leave the others blocked in a collective, so
 every such site replays it through ``comm.Abort`` — the job dies with the rank's
 message instead of hanging.
 
-Design: ``docs/mpi_backend_design.md``; as built and measured:
-``docs/mpi_backend.md``; Slurm: ``docs/slurm.md``.  This is the CO-LOCATED
+Design: ``docs/design/mpi_backend_design.md``; as built and measured:
+``docs/guides/mpi_backend.md``; Slurm: ``docs/guides/slurm.md``.  This is the CO-LOCATED
 deployment; the remote (heterogeneous) transport is a draft standard,
-``docs/remote_protocol_design.md``.
+``docs/design/remote_protocol_design.md``.
 
     backend: {name: mpi, local: cuda_v4_pwa}
 

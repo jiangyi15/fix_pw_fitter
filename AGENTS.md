@@ -8,7 +8,7 @@ Amplitude analysis fitting framework.  NumPy / CUDA / ONNX backends, Wirtinger g
 pip install -e .
 python tutorials/generate_data.py                 # writes the gitignored tutorials/*.npz
 ./fit.sh                                          # full pipeline
-python run_fit.py --config tutorials/config.yml --fit --maxiter 1000 --backend integrated
+python run_fit.py --config tutorials/config.yml --fit --maxiter 1000 --backend auto
 ```
 
 ## Commit hygiene
@@ -112,7 +112,7 @@ Fitter (orchestrator) — owns constraints + numpy data (_data_np, _phsp_np)
 - a fresh `Fitter` whose config declares `data`/`phsp` loads the missing
   dataset lazily on the first `get_nll`/`plot`; `autoload=False` opts out.
 - event data, the tree fill, `compute()`, the CK layout and sizing:
-  [`docs/architecture.md`](docs/architecture.md).
+  [`docs/guides/architecture.md`](docs/guides/architecture.md).
 
 ## Backend selection
 
@@ -120,15 +120,15 @@ Fitter (orchestrator) — owns constraints + numpy data (_data_np, _phsp_np)
   `backends_for_model(model.name)` and resolves that model's `"default"`.
 - capability TAGS are DECLARED at registration and are what tests and `auto`
   select by — never guessed from a name (the vocabulary is a fact of the code,
-  not a rule: see `docs/backends.md`).
+  not a rule: see `docs/guides/backends.md`).
 - the platform families (`tabpwa.cuda`, `tabpwa.cpu`) are OPTIONAL imports;
   core still runs on the NumPy references.
 - `auto` is a real per-model backend; each model's class owns its rule
   (availability only — no memory or sample-size guess at build time).
 - a working kernel is IMMUTABLE (see Kernel policy).
-- the generated catalog and selection rules: [`docs/backends.md`](docs/backends.md);
+- the generated catalog and selection rules: [`docs/guides/backends.md`](docs/guides/backends.md);
   the measured per-backend notes and kernel history:
-  [`docs/backends_notes.md`](docs/backends_notes.md).
+  [`docs/guides/backends_notes.md`](docs/guides/backends_notes.md).
 
 ## Amplitude models
 
@@ -138,9 +138,9 @@ Fitter (orchestrator) — owns constraints + numpy data (_data_np, _phsp_np)
 Physics lives on the model; `Fitter` is the composition root and asks the
 model for policy and kernel config (no model-specific knowledge in the
 Fitter).  Object roles, plugins and the model options:
-[`docs/amplitude_models.md`](docs/amplitude_models.md); joint fits:
-[`docs/joint_fit.md`](docs/joint_fit.md); the dispersive base is a design
-([`docs/dispersive_design.md`](docs/dispersive_design.md), not implemented).
+[`docs/guides/amplitude_models.md`](docs/guides/amplitude_models.md); joint fits:
+[`docs/guides/joint_fit.md`](docs/guides/joint_fit.md); the dispersive base is a design
+([`docs/design/dispersive_design.md`](docs/design/dispersive_design.md), not implemented).
 
 ## Class policy
 
@@ -248,14 +248,14 @@ BUILDS OR REGISTERS — these two included — is also pinned by digest in
 
 ## Subsystem documents
 
-- MPI / remote: [`docs/mpi_backend.md`](docs/mpi_backend.md),
-  [`docs/mpi_service.md`](docs/mpi_service.md),
-  [`docs/remote_protocol_design.md`](docs/remote_protocol_design.md).
-- forward-mode duals: [`docs/fwd.md`](docs/fwd.md).
-- building / packaging: [`docs/build.md`](docs/build.md).
-- the preprocessor seam: [`docs/preprocess.md`](docs/preprocess.md).
-- parameter transforms: [`docs/parameter_transforms.md`](docs/parameter_transforms.md).
-- system monitor: [`docs/monitor.md`](docs/monitor.md).
+- MPI / remote: [`docs/guides/mpi_backend.md`](docs/guides/mpi_backend.md),
+  [`docs/guides/mpi_service.md`](docs/guides/mpi_service.md),
+  [`docs/design/remote_protocol_design.md`](docs/design/remote_protocol_design.md).
+- forward-mode duals: [`docs/guides/fwd.md`](docs/guides/fwd.md).
+- building / packaging: [`docs/guides/build.md`](docs/guides/build.md).
+- the preprocessor seam: [`docs/guides/preprocess.md`](docs/guides/preprocess.md).
+- parameter transforms: [`docs/guides/parameter_transforms.md`](docs/guides/parameter_transforms.md).
+- system monitor: [`docs/guides/monitor.md`](docs/guides/monitor.md).
 
 ## Long-running commands
 

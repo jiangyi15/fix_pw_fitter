@@ -6,7 +6,7 @@ Launched by the driver as::
             --addr /tmp/tabpwa-svc-XXXX/io.sock
 
 Every rank builds the ORDINARY ``mpi`` backend of
-``docs/mpi_backend_design.md`` — the slice, the rank→device rule, the serialised
+``docs/design/mpi_backend_design.md`` — the slice, the rank→device rule, the serialised
 first build, the ``allreduce``/``allgather`` reduction and the ``Abort`` policy
 are that backend's.  This module adds only the command loop: rank 0 reads one
 framed message from the driver over a Unix SOCKET (``--addr``), the whole group

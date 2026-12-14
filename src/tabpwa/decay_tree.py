@@ -98,7 +98,7 @@ ALL_DECAY_MODELS = {}
 
 
 class DecayModel:
-    """A registered model for ONE decay vertex (design: docs/decay_model_design.md).
+    """A registered model for ONE decay vertex (design: docs/design/decay_model_design.md).
 
     The model owns the vertex's BEHAVIOUR — which partial waves exist, their
     names, the barrier it delegates to, and (optionally) the coupling

@@ -12,7 +12,7 @@ keeps `core` (interface + registry), the composers/transports (`integrated*`,
 registry names and every config are unchanged.
 
 The authoritative catalog (names, models, tags) is generated from the
-backend registry: see [`generated/backends_index`](generated/backends_index.md).
+backend registry: see [`generated/backends_index`](../generated/backends_index.md).
 A backend registered later appears there on the next build.  The measured
 per-backend notes and the kernel history are in
 [`backends_notes.md`](backends_notes.md).

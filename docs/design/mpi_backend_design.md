@@ -1,11 +1,11 @@
 # MPI backend — DESIGN
 
 **Kind: DESIGN.**  This is the contract, not a report on the code.  What shipped,
-where, and the measurements live in **`docs/mpi_backend.md`**; where the two
+where, and the measurements live in **`docs/guides/mpi_backend.md`**; where the two
 disagree, this document is the intent and the implementation document records
 the deviation.
 
-Companion of `docs/remote_protocol_design.md`: that one is the **remote,
+Companion of `docs/design/remote_protocol_design.md`: that one is the **remote,
 heterogeneous** deployment (a thin server, a wire protocol).  This one is the
 **co-located** deployment — N GPUs in one host, or a homogeneous cluster —
 launched by an MPI launcher, with no server process and no wire format.
@@ -19,7 +19,7 @@ shared-filesystem data path.
 
 ## 1. When this is the right tool
 
-| use MPI ranks | use the HTTP protocol (design: `docs/remote_protocol_design.md`) |
+| use MPI ranks | use the HTTP protocol (design: `docs/design/remote_protocol_design.md`) |
 |---|---|
 | one host with N GPUs, or a homogeneous cluster | hosts you do not administer, heterogeneous installs |
 | the sample is on a shared filesystem | the sample lives on the client only |
@@ -217,7 +217,7 @@ P      = allgather(P_r)                           # ONLY when return_p
    fill more than one GPU per MPI rank without forking?
 4. **Launch helper**: a `python -m tabpwa.mpi -n N -- …` wrapper (resolving
    `mpiexec`/`srun`) versus keeping the launcher the user's business.  See
-   `docs/slurm.md` for the deployment variants.
+   `docs/guides/slurm.md` for the deployment variants.
 5. **Result broadcast**: if a future kernel is not deterministic across ranks,
    broadcast the reduced result each iteration (one more collective) — decide
    whether to make that the default before it is needed.

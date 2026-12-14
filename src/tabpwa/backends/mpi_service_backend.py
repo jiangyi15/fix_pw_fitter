@@ -9,10 +9,10 @@ the launcher owns the child's stdio, so it cannot carry the protocol) with the
 frames of :mod:`tabpwa._ipc`, and forwards ``load`` / ``compute`` / ``free`` /
 ``shutdown``.  Inside the child, every rank builds the ORDINARY ``mpi`` backend,
 so slicing, device binding, the first-build barrier and the reduction exist
-once (`docs/mpi_backend_design.md`).
+once (`docs/design/mpi_backend_design.md`).
 
 Because there is one program process, output is written once and the package
-needs no rank or writer concept (`docs/mpi_service_design.md`).
+needs no rank or writer concept (`docs/design/mpi_service_design.md`).
 
 Not usable INSIDE an MPI/scheduler step: launching another launcher there would
 nest.  That case uses the all-ranks ``mpi`` backend instead; this backend raises

@@ -4,7 +4,7 @@
 box has no `srun`/`sinfo`; the MPI is MPICH 4.3.2 `ch4:ofi` with Hydra, and
 `mpiexec -n N` works).  Everything below follows from how Slurm launches MPI
 steps; the `mpi` backend's own behaviour is measured in
-`docs/mpi_backend.md`.
+`docs/guides/mpi_backend.md`.
 
 ## 1. How Slurm runs MPI — and how it silently does not
 
@@ -86,7 +86,7 @@ visible device and quietly shared one GPU.
 * Keep the sample on the shared filesystem and **generate it once** (a serial
   process or a pre-existing file).  `Fitter.generate_phsp`/`generate_toy` drive
   the backend per batch, so on an MPI fitter they are a collective — correct,
-  but N× duplicated work (`docs/mpi_backend_design.md` §6).
+  but N× duplicated work (`docs/design/mpi_backend_design.md` §6).
 * Every rank currently loads the **full** buffer before slicing (`N×` per node,
   the tracked follow-up): a 4-GPU node with a 600 MB sample holds ≈ 2.4 GB of
   duplicates.  For multi-node runs this is the number to watch; the rank-aware
@@ -132,6 +132,6 @@ checkpoint (`_last_xk` → `checkpoint.json`) is wired to **SIGINT**
 ## 8. When *not* to use MPI under Slurm
 
 * One node: `shard` does the same reduction with `multiprocessing` and no MPI
-  dependency (its cost is chunk pickling, `docs/mpi_backend_design.md` §1).
+  dependency (its cost is chunk pickling, `docs/design/mpi_backend_design.md` §1).
 * The scheduler already gives you independent jobs: a parameter scan is N
   separate fits, not one MPI job.

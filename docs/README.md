@@ -1,6 +1,7 @@
 # Documentation
 
-Two kinds, kept apart on purpose:
+`tabpwa` is an amplitude-analysis fitting framework; this directory is its
+documentation.  Two kinds of document are kept apart on purpose:
 
 * **design** — what should exist and why.  Normative, and allowed to describe
   something that is not built yet.  It carries no measurements of the tree.
@@ -11,31 +12,55 @@ A design and its implementation are SEPARATE files.  If they disagree, the
 design is the intent and the implementation file is the bug.  Write a change in
 the design first; then update the implementation file with what was built.
 
-| file | kind | status |
-|---|---|---|
-| [`mpi_backend_design.md`](mpi_backend_design.md) | design | implemented (v1) |
-| [`mpi_backend.md`](mpi_backend.md) | implementation | in the tree; measurements + gates |
-| [`slurm.md`](slurm.md) | implementation / deployment | guidance for Slurm jobs |
-| [`mpi_service_design.md`](mpi_service_design.md) | design | implemented (v1) — driver + subprocess MPI workers |
-| [`mpi_service.md`](mpi_service.md) | implementation | in the tree; measurements + gates |
-| [`remote_protocol_design.md`](remote_protocol_design.md) | design (draft standard) | **not implemented** (prototype stashed; open questions in §14) |
-| [`likelihood_layer.md`](likelihood_layer.md) | design | **not implemented** |
-| [`decay_model_design.md`](decay_model_design.md) | design | implemented v1 (registry + `H` basis; CP stays refused) |
-| [`decay_model.md`](decay_model.md) | implementation | v1 in the tree; files, behaviour, limits, gates |
-| [`path_map.md`](path_map.md) | implementation / usage | in the tree |
-| [`backends.md`](backends.md) | implementation | the generated backend catalog + selection rules; measured notes in `backends_notes.md` |
-| [`backends_notes.md`](backends_notes.md) | implementation | the measured per-backend notes and kernel history |
-| [`build.md`](build.md) | implementation | CUDA/CPU builds, packaging, split wheels, AppImage |
-| [`preprocess.md`](preprocess.md) | implementation | the momentum → row stage and its pipeline |
-| [`fwd.md`](fwd.md) | implementation | forward-mode duals (`tabpwa.fwd`) |
-| [`amplitude_models.md`](amplitude_models.md) | implementation | polarised, basis (`pwa_gen`), `resolution_size`, spline, barriers |
-| [`joint_fit.md`](joint_fit.md) | implementation | `JointFitter`, broadcast, stacked plots |
-| [`dispersive_design.md`](dispersive_design.md) | design | **not implemented** |
-| [`parameter_transforms.md`](parameter_transforms.md) | implementation | `tabpwa/param/`: pipeline, bounds, priors, `CKProduct` |
-| [`architecture.md`](architecture.md) | implementation | three layers, event data, data flow, CK layout, sizing |
-| [`toy.md`](toy.md) | implementation | toy samples: law, ceiling, cache, background column |
-| [`monitor.md`](monitor.md) | implementation | subprocess sampling and the `free_bytes` probe |
+`AGENTS.md` in the repository root is the agent RULEBOOK: policies, invariants,
+the compact catalogs and this map.  Detail — measurements, build recipes, model
+internals, the data flow — lives here, one topic per file.
 
-`AGENTS.md` is the agent RULEBOOK: policies, invariants, the compact backend
-catalog and this map.  Detail — the measurements, build recipes, model
-internals, the data flow — lives in this directory, one topic per file.
+## Start here
+
+| file | kind | what it gives you |
+|---|---|---|
+| [`getting_started.md`](getting_started.md) | guide | install, first fit, backend choice, tests |
+| [`architecture.md`](guides/architecture.md) | implementation | the three layers, event data, data flow, CK layout, sizing |
+
+## Guides (implementation — what the tree does)
+
+| file | subject |
+|---|---|
+| [`amplitude_models.md`](guides/amplitude_models.md) | polarised, basis (`pwa_gen`), `resolution_size`, spline, barriers |
+| [`backends.md`](guides/backends.md) | the generated backend catalog and the selection rules |
+| [`backends_notes.md`](guides/backends_notes.md) | measured per-backend notes and kernel history |
+| [`decay_model.md`](guides/decay_model.md) | decay models, the `H` coupling basis: files, behaviour, limits, gates |
+| [`parameter_transforms.md`](guides/parameter_transforms.md) | `tabpwa/param/`: pipeline, bounds, priors, `CKProduct` |
+| [`preprocess.md`](guides/preprocess.md) | the momentum → row stage and its pipeline |
+| [`fwd.md`](guides/fwd.md) | forward-mode duals (`tabpwa.fwd`) |
+| [`joint_fit.md`](guides/joint_fit.md) | `JointFitter`, broadcast, stacked plots |
+| [`toy.md`](guides/toy.md) | toy samples: law, ceiling, cache, background column |
+| [`monitor.md`](guides/monitor.md) | subprocess sampling and the `free_bytes` probe |
+| [`path_map.md`](guides/path_map.md) | path remapping: one config, local and remote |
+| [`mpi_backend.md`](guides/mpi_backend.md) | the MPI backend in the tree: measurements + gates |
+| [`mpi_service.md`](guides/mpi_service.md) | the MPI service backend: driver + subprocess workers |
+| [`slurm.md`](guides/slurm.md) | running the `mpi` backend under Slurm |
+| [`build.md`](guides/build.md) | CUDA/CPU builds, packaging, split wheels, AppImage |
+
+## Design (what should exist)
+
+| file | status |
+|---|---|
+| [`decay_model_design.md`](design/decay_model_design.md) | implemented v1 (registry + `H` basis; CP stays refused) |
+| [`mpi_backend_design.md`](design/mpi_backend_design.md) | implemented (v1) |
+| [`mpi_service_design.md`](design/mpi_service_design.md) | implemented (v1) — driver + subprocess MPI workers |
+| [`remote_protocol_design.md`](design/remote_protocol_design.md) | **not implemented** (draft standard; open questions in §14) |
+| [`likelihood_layer.md`](design/likelihood_layer.md) | **not implemented** |
+| [`dispersive_design.md`](design/dispersive_design.md) | **not implemented** |
+
+## Reference (generated)
+
+| page | source |
+|---|---|
+| [`generated/models_index.md`](generated/models_index.md) | `ALL_MODELS`, `AMPLITUDE_MODELS`, `ALL_DECAY_MODELS` — one page per model, with its plot and the script that draws it |
+| [`generated/backends_index.md`](generated/backends_index.md) | `UNIVERSAL_BACKENDS` + `MODEL_BACKENDS`, with each backend's declared tags |
+
+Both are rebuilt from the registries on every documentation build
+(`docs/_ext/model_index.py`), so they cannot drift from the code.  They are
+git-ignored.

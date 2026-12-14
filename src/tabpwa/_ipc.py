@@ -6,7 +6,7 @@ kernel config) travel as a JSON SKELETON with the arrays kept out of it; tuples
 are tagged so they come back as tuples.
 
 This is the same envelope the remote-protocol design specifies
-(``docs/remote_protocol_design.md`` §5), reduced to what a local pipe needs —
+(``docs/design/remote_protocol_design.md`` §5), reduced to what a local pipe needs —
 the driver and the worker share this module, and no pickle is involved on
 either side.
 """

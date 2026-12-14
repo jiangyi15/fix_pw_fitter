@@ -2,7 +2,7 @@
 
 **Status: implemented (v1) with the deviations recorded below.**  What is in
 the tree, with its files, behaviour, limits and gates, is
-`docs/decay_model.md`.  The DEVIATIONS are explicit: the coupling surface is
+`docs/guides/decay_model.md`.  The DEVIATIONS are explicit: the coupling surface is
 frozen (`BuildKernelParams` unchanged), so the transport of the gradient at
 `g = 0` is a convention (§3.2.1); the constraint plugins stay unchanged, so a
 `ck_redundancy` fix on a produced `g_ls` has no effect (§4); and CP blocks are

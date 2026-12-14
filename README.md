@@ -172,14 +172,14 @@ alone).  The first compute broadcasts rank 0's parameters, so an unseeded
 `initial_values()` cannot give the ranks different starts, and a rank-local
 failure aborts the job instead of hanging it.  Sample generation is single-process: `generate_phsp`/`generate_toy`
 once, then `set_phsp`/`set_data` (an MPI fitter makes those calls collective and
-N× redundant).  Design: `docs/mpi_backend_design.md`, as built and measured:
-`docs/mpi_backend.md`; Slurm (one task per GPU, `srun` vs `mpiexec`,
-`--gpus-per-task`, checkpoints): `docs/slurm.md`.  The SERVICE mode runs the
+N× redundant).  Design: `docs/design/mpi_backend_design.md`, as built and measured:
+`docs/guides/mpi_backend.md`; Slurm (one task per GPU, `srun` vs `mpiexec`,
+`--gpus-per-task`, checkpoints): `docs/guides/slurm.md`.  The SERVICE mode runs the
 program once and keeps every MPI fact in a child (`mpiexec -n N python -m
 tabpwa.mpi_worker`): `backend: {name: mpi_service, local: cuda_v4_pwa, n_procs: 4}`
 — no `mpiexec` on your command line, no rank in your code.  Design
-`docs/mpi_service_design.md`, as built `docs/mpi_service.md`.  For REMOTE heterogeneous
-hosts see the draft standard `docs/remote_protocol_design.md`.
+`docs/design/mpi_service_design.md`, as built `docs/guides/mpi_service.md`.  For REMOTE heterogeneous
+hosts see the draft standard `docs/design/remote_protocol_design.md`.
 
 ### Amplitude Fractions
 

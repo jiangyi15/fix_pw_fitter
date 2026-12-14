@@ -285,7 +285,7 @@ def render_backends_index(records):
         "Auto-generated from the backend registry (`UNIVERSAL_BACKENDS` + "
         "`MODEL_BACKENDS`); a backend registered later appears here on the "
         "next build.  Do not edit.  The measured per-backend notes are in "
-        "[`backends_notes`](../backends_notes.md).",
+        "[`backends_notes`](../guides/backends_notes.md).",
         "",
         "| model | name | class | module | tags | summary |",
         "|---|---|---|---|---|---|",

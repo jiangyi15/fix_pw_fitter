@@ -94,4 +94,4 @@ from the phsp sample in `Fitter.set_phsp`, but the scale is resolved at COMPUTE
 time (the norm identity), so `set_data` and `set_phsp` ARE order-independent —
 the remaining debt is only that `N_b` is derived rather than explicit, and a
 phsp-derived `N_b` must not be read as the physical quantity.  Normative text:
-`docs/likelihood_layer.md` §7.4.
+`docs/design/likelihood_layer.md` §7.4.

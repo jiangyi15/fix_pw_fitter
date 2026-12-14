@@ -907,7 +907,7 @@ class Fitter:
         # (weights sum to 1, so sum(weight*bkg) is the weighted mean).
         # CURRENT derivation (design debt): N_b belongs to the background
         # model and should be an explicit input, not a property of whichever
-        # sample is loaded — see docs/likelihood_layer.md §7.4.  It no longer
+        # sample is loaded — see docs/design/likelihood_layer.md §7.4.  It no longer
         # couples the SETTERS: set_data keeps the column raw and the scale is
         # resolved at compute time (`_compute_bkg_scale`).
         N_b = float(np.sum(w * b)) if w_sum > 0 else 0.0

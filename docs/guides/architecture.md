@@ -40,8 +40,8 @@ only, so a three-element entry is a 2-of-3 SPECTATOR shape (by design in
 `config_pwa_gen_mb`/`_mb2`/`_cidx_2f` and `config_skip`/`_one`), never a
 three-body angular amplitude.
 
-**Decay models** (`decay_tree.DecayModel`, design `docs/decay_model_design.md`,
-as built `docs/decay_model.md`).  A decay vertex has a registered model, like a
+**Decay models** (`decay_tree.DecayModel`, design `docs/design/decay_model_design.md`,
+as built `docs/guides/decay_model.md`).  A decay vertex has a registered model, like a
 particle: `register_decay_model` / `build_decay_model`, selected by the decay
 entry's `model:` (default `ls`, the LS partial-wave enumeration); `Decay.get_model()` builds it lazily, and
 `build_decay_chains` attaches it EAGERLY (a bad name fails at build).

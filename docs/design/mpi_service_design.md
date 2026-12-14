@@ -1,8 +1,8 @@
 # MPI service backend — DESIGN (driver + subprocess workers)
 
-**Kind: DESIGN.  Implemented (v1): `docs/mpi_service.md`.**  Normative for the
-backend that keeps ALL MPI state inside a child process tree.  Companions: `docs/mpi_backend_design.md`
-(the all-ranks mode, implemented), `docs/remote_protocol_design.md` (a network
+**Kind: DESIGN.  Implemented (v1): `docs/guides/mpi_service.md`.**  Normative for the
+backend that keeps ALL MPI state inside a child process tree.  Companions: `docs/design/mpi_backend_design.md`
+(the all-ranks mode, implemented), `docs/design/remote_protocol_design.md` (a network
 server, draft).
 
 ## 1. The rule this design satisfies
@@ -23,7 +23,7 @@ driver process                          child process tree
 
 The child is deliberately NOT a second implementation: every rank builds
 `create_backend({"name": "mpi", "local": …})` — the all-ranks backend of
-`docs/mpi_backend_design.md` — and the worker loop only adds the driver channel
+`docs/design/mpi_backend_design.md` — and the worker loop only adds the driver channel
 on rank 0.  Slicing (`split_offsets`), the rank→device rule, the serialised first
 build, the `allreduce`/`allgather` reduction and the abort policy are that
 backend's, once.
@@ -87,7 +87,7 @@ includes the kernel config on the first `load`), and EVERY rank calls the same
 method on its own `mpi` backend — `load_data` / `compute` / `free`.  The gateway
 does not slice, bind devices or reduce anything itself; it forwards the
 returned value from rank 0's backend.  The compute contract is therefore the
-all-ranks one by construction (`docs/mpi_backend_design.md` §6/§9): `Q`, every
+all-ranks one by construction (`docs/design/mpi_backend_design.md` §6/§9): `Q`, every
 gradient block and `grads["norm"]` are sums; `P` only when `return_p`.
 
 ## 6. Data paths
@@ -112,7 +112,7 @@ what it has and the child re-hashes).  Mismatch is an error, not a re-read.
 Slicing is NOT re-implemented here: the inner `mpi` backend calls
 `split_offsets(n, weights, align)` in every rank, derives `align` from the local
 objective and refuses an empty slice — the rules of
-`docs/mpi_backend_design.md` §5.  The worker must therefore pass the same
+`docs/design/mpi_backend_design.md` §5.  The worker must therefore pass the same
 `align`/`weights` through to the inner backend, and nothing else.
 
 ## 8. Lifecycle and failure
@@ -134,7 +134,7 @@ objective and refuses an empty slice — the rules of
 * **Inside a Slurm allocation**: start the PROGRAM with `srun` (the all-ranks
   `mpi` backend) — this service must not spawn a launcher inside a step
   (§2 refuses).  Alternatively, the service is its own job and the driver
-  connects over a network protocol (`docs/remote_protocol_design.md`).
+  connects over a network protocol (`docs/design/remote_protocol_design.md`).
 * **Workstation / server / login node**: the service mode is the convenient
   one; no `mpiexec` on the user's command line.
 * **Notebook**: allowed (the child is a subprocess), unlike `MPI_Comm_spawn`
@@ -209,4 +209,4 @@ tests/test_mpi_service.py           handshake; ship vs reference parity against 
 Shipped in v1: the socket channel, the handshake, `ship` loading, `compute`,
 `free`, `shutdown`, the nesting refusal, the atexit reaper, and the gates above
 except the reference-load one (that path is still open).  As built:
-`docs/mpi_service.md`.
+`docs/guides/mpi_service.md`.

@@ -1,6 +1,6 @@
 # Decay models and the `H` coupling basis — implementation (v1)
 
-What the tree does, after `docs/decay_model_design.md`.  v1 covers the registry,
+What the tree does, after `docs/design/decay_model_design.md`.  v1 covers the registry,
 the delegation and the `H` basis on the `pwa` and `pwa_gen` paths; CP-block
 coupling pairs and the full constraint re-expression remain the open pieces of
 the design (§3.3, §7) and are REFUSED by name where they would otherwise be

@@ -1,7 +1,7 @@
 # MPI service backend — IMPLEMENTATION (as built)
 
 **Kind: IMPLEMENTATION.**  The contract is
-`docs/mpi_service_design.md`; this file records what the tree does, with the
+`docs/design/mpi_service_design.md`; this file records what the tree does, with the
 measurements and gates.
 
 ```

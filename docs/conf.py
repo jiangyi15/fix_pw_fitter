@@ -3,7 +3,7 @@
 The sources are the SAME ``.md`` files the repository has always used: MyST
 parses GitHub-flavoured Markdown directly, so there is no RST copy to drift.
 ``docs/index.md`` is the landing page and carries the ``{toctree}``; the
-design/implementation map stays in the unchanged ``docs/README.md``.
+design/implementation map lives in ``docs/README.md`` (guides/ vs design/).
 
 Build::
 

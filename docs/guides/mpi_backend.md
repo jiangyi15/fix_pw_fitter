@@ -1,6 +1,6 @@
 # MPI backend — IMPLEMENTATION (as built)
 
-**Kind: IMPLEMENTATION.**  The contract is **`docs/mpi_backend_design.md`**;
+**Kind: IMPLEMENTATION.**  The contract is **`docs/design/mpi_backend_design.md`**;
 this file records what the tree actually does, where it lives, and the
 measurements.  If the two disagree, the design is the intent and this file is
 the bug.
@@ -9,8 +9,8 @@ the bug.
 src/tabpwa/backends/mpi_backend.py      the backend (registered `mpi`)
 tests/test_mpi_backend.py               14 gates (7 of them under `mpiexec`)
 pyproject.toml                          optional extra: mpi = ["mpi4py"]
-docs/slurm.md                           deployment: srun vs mpiexec, GPUs, signals
-docs/mpi_backend_design.md              the design
+docs/guides/slurm.md                    deployment: srun vs mpiexec, GPUs, signals
+docs/design/mpi_backend_design.md       the design
 ```
 
 ## 1. Registration and the spec
@@ -98,7 +98,7 @@ with `Abort` the job ends immediately — the gates require < 30 s (observed
 ~1–2 s).
 
 The development box: `mpi4py 4.1.2`, **MPICH 4.3.2** (`ch4:ofi`, Hydra) — note
-this is not a Slurm-aware MPICH build; see `docs/slurm.md`.
+this is not a Slurm-aware MPICH build; see `docs/guides/slurm.md`.
 
 ## 5. Gates
 
@@ -133,14 +133,14 @@ does not require MPI, and `mpi4py` is not a base dependency
 * **`N×` memory**: v1 keeps design option A — every rank loads the full sample
   before slicing.  The rank-aware loader (option B) is the open design item and
   the limit to watch on multi-node jobs.
-* **No launch helper**: the user runs `mpiexec`/`srun`; `docs/slurm.md` gives
+* **No launch helper**: the user runs `mpiexec`/`srun`; `docs/guides/slurm.md` gives
   both variants.  An internal launch (`MPI_Comm_spawn`) is deliberately out of
   scope.
 * **Output is the program's job, not the library's**: the package knows no
   rank.  Under `mpiexec`, a library program writes once per rank and prints N
   times; the CLI guards its writes, and making the program run exactly once
   needs the driver/worker launch — an open design question
-  (`docs/mpi_backend_design.md` §11.6), deliberately not built.
+  (`docs/design/mpi_backend_design.md` §11.6), deliberately not built.
 * **No mixed backends per rank** (a CPU rank among GPUs) and no benchmark
   against `shard` yet.
 * **Result determinism** across ranks is assumed; if a kernel ever disagrees
