@@ -203,6 +203,9 @@ idx = fitter.model.get_decay_ck_indices([("a1(1260)p", "f0(500)")])
 
 # Scripted batch computation
 python scripts/calc_fractions.py fit_results.json -o fractions.csv
+
+# Two-sample integration ratio for all waves or each resonance
+python scripts/calc_integration_ratio.py fit_results.json -o ratios.csv
 ```
 
 ### Low-level: Direct kernel

@@ -19,6 +19,11 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Added
 
+- **`scripts/calc_integration_ratio.py`**: computes the two-sample ratio
+  `(mean_phsp_noeff(|A_i|²)/mean_phsp_noeff(|A|²)) *
+  (mean_phsp(|A|²)/mean_phsp_noeff(|A|²))` for all waves or each resonance
+  (from `data.phsp` and `data.phsp_noeff`, or `--phsp` / `--phsp-noeff`),
+  with errors from `fit_result.hess_inv`, `--batch` streaming and optional CSV.
 - **`IntegrationRatio`** (`tabpwa.amp_frac`): ratio of two samples' mean
   `|A|²` — `Mean_1(|A|²) / Mean_2(|A|²)` — divided from two
   `AmplitudeFractions` (reconstructed phase space over flat phase space gives

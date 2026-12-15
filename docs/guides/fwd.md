@@ -214,7 +214,11 @@ same integration and mask interface: ``ratio(masks=None, batch=None)`` returns
 ``AmplitudeFractions`` from arrays or a dataset prefix (``sample2=None`` = the
 fitter's flat phase space).  A mask is a partial-wave ck subset like
 ``fractions``, with stricter validation (negative, non-integer and out-of-range
-indices are rejected).  ``mean(sample, masks=None, batch=None)`` exposes the per-sample
+indices are rejected).  ``scripts/calc_integration_ratio.py`` builds this
+object for ``data.phsp`` and ``data.phsp_noeff`` and reports
+``[mean_noeff(|A_i|²)/mean_noeff(|A|²)] *
+[mean_phsp(|A|²)/mean_noeff(|A|²)]`` for all waves and each resonance.
+``mean(sample, masks=None, batch=None)`` exposes the per-sample
 weighted means as ``Fwd`` duals, so arbitrary expressions stay exact and share
 one ``x`` space — e.g. ``m1[0] * m1[2] / m2[1] / m2[1]`` — with ``sigma`` /
 ``cov`` from the fit covariance.
