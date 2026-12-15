@@ -45,6 +45,7 @@ design/likelihood_layer
 design/mpi_backend_design
 design/mpi_service_design
 design/remote_protocol_design
+design/tfpwa_api_design
 ```
 
 ```{toctree}

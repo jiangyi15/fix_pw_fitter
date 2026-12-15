@@ -56,6 +56,7 @@ internals, the data flow — lives here, one topic per file.
 | [`remote_protocol_design.md`](design/remote_protocol_design.md) | **not implemented** (draft standard; open questions in §14) |
 | [`likelihood_layer.md`](design/likelihood_layer.md) | **not implemented** |
 | [`dispersive_design.md`](design/dispersive_design.md) | **not implemented** |
+| [`tfpwa_api_design.md`](design/tfpwa_api_design.md) | **not implemented** |
 
 ## Reference (generated)
 
