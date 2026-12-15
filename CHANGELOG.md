@@ -19,6 +19,14 @@ A release moves that block under a new dated `## [X.Y.Z]` heading, bumps
 
 ### Added
 
+- **`IntegrationRatio`** (`tabpwa.amp_frac`): ratio of two samples' mean
+  `|A|²` — `Mean_1(|A|²) / Mean_2(|A|²)` — divided from two
+  `AmplitudeFractions` (reconstructed phase space over flat phase space gives
+  `∫|A|² ε/ε0 dx / ∫|A|² dx`, `ε0 = N_remain/N_gen`).  Partial-wave masks,
+  `Fwd` gradients in `x`, delta-method errors from `fit_result.hess_inv` and
+  `batch=` streaming; `mean(sample)` exposes the per-sample weighted means as
+  `Fwd` duals for arbitrary exact combinations, and `from_samples` builds the
+  two instances from arrays or a configured dataset prefix.
 - **Decay models** (`decay_tree.DecayModel`): a decay vertex gets a registered
   model like a particle (`register_decay_model` / `build_decay_model`, selected
   by the decay entry's `model:`, default `ls` — the LS partial-wave

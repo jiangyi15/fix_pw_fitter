@@ -17,6 +17,11 @@ Usage::
     # Fractions for two subsets in a single sweep
     vals, errs = af.fractions([[0,1,2], [3,4,5]])
     # vals = [0.12, 0.08], errs = [0.01, 0.005]
+
+``IntegrationRatio`` divides two :class:`AmplitudeFractions` (one per sample) —
+the ratio of two samples' mean ``|A|^2``, e.g. the efficiency-weighted
+reconstructed phase space over the flat phase space, with the same gradient /
+error propagation and the same partial-wave masks.
 """
 
 import numpy as np
@@ -446,3 +451,301 @@ class AmplitudeFractions:
             return float(np.sqrt(max(float(g @ hess_inv @ g), 0.0)))
 
         return [r.value for r in ratios], np.array([sigma(r) for r in ratios])
+
+
+class IntegrationRatio:
+    """Ratio of two samples' ``|A|^2`` means at one fit result.
+
+    For a ck mask ``M`` (``None`` = all partial waves)::
+
+        R(M) = Mean_1(|A_M|^2) / Mean_2(|A_M|^2)
+             = [Σ_{e∈1} w_e |A_M(e)|^2 / Σ_1 w] /
+               [Σ_{e∈2} w_e |A_M(e)|^2 / Σ_2 w]
+
+    Sample 1 is usually the reconstructed phase-space sample (accepted events
+    of a flat MC, efficiency weighted) and sample 2 the flat phase-space
+    sample; with ``M = None``::
+
+        R = ∫ |A|^2 ε(x)/ε0 dx / ∫ |A|^2 dx ,
+        ε0 = ∫ ε dx / ∫ dx = N_remain / N_gen .
+
+    The integration is :class:`AmplitudeFractions`' — one instance per sample,
+    each with its own ``data=`` sample — and this class only divides the two
+    samples' integrals, carrying the gradient in the same ``x``-space and
+    propagating the error by the delta method with ``fit_result.hess_inv``
+    exactly as :meth:`AmplitudeFractions.fractions` does for a fit fraction.
+    Unlike ``fractions`` there is no ``param_names`` argument: the dual carries
+    the full ``x``-space gradient, so its error is always the full propagated
+    one.
+
+    ``masks`` is the same partial-wave subset interface as
+    :meth:`AmplitudeFractions.fractions`: each mask is a list of ck indices
+    (the waves inside a mask interfere coherently) and ``None`` the whole
+    amplitude.  Indices must be integers in ``0 … len(ck)-1`` (checked here:
+    a negative index does not silently wrap to the end of ``ck``).
+
+    A sample's ``weight`` must be a 1-D array with one entry per event (a
+    missing ``weight`` means ones, as for the NumPy backends); an empty sample
+    and a zero total weight raise.
+
+    Examples::
+
+        rec = AmplitudeFractions(fitter, fit_result, data=phsp_rec_arrays)
+        flat = AmplitudeFractions(fitter, fit_result)      # the fit's phsp
+        ratio = IntegrationRatio(rec, flat)
+        value, error = ratio.ratio()                       # total (all waves)
+        vals, errs = ratio.ratio(masks=[[0], [1], [0, 1]]) # partial waves
+        duals = ratio.fwd(masks=[[0], [1]])                # exact gradients
+        ratio.close()                                      # user instances
+                                                           # stay open
+
+        # the same, building the two AmplitudeFractions from samples:
+        ratio = IntegrationRatio.from_samples(fitter, fit_result,
+                                              sample1="phsp_rec")
+        ...
+        ratio.close()                                      # frees its handles
+
+    ``fit_result`` (optional) supplies the error covariance and the ``x``
+    point; it must be the same point the two ``AmplitudeFractions`` are
+    evaluated at.  When omitted, ``amp_frac1.fit_result`` is used (so two
+    ``AmplitudeFractions`` with equal ``x`` but different ``hess_inv`` use
+    ``amp_frac1``'s covariance).
+    """
+
+    def __init__(self, amp_frac1, amp_frac2, fit_result=None):
+        for label, af in (("amp_frac1", amp_frac1), ("amp_frac2", amp_frac2)):
+            if not isinstance(af, AmplitudeFractions):
+                raise TypeError(
+                    f"IntegrationRatio: {label} must be an AmplitudeFractions, "
+                    f"not {type(af).__name__}")
+        if len(amp_frac1._params["ck"]) != len(amp_frac2._params["ck"]):
+            raise ValueError(
+                "IntegrationRatio: the two AmplitudeFractions have different "
+                "ck lengths")
+        if amp_frac1.fitter is not amp_frac2.fitter:
+            raise ValueError(
+                "IntegrationRatio: the two AmplitudeFractions must share one "
+                "Fitter (one parameter space, one model point)")
+        self.amp_frac1 = amp_frac1
+        self.amp_frac2 = amp_frac2
+        self.fitter = amp_frac1.fitter
+        if fit_result is not None:
+            fx = np.asarray(fit_result.x, dtype=float).ravel()
+            x1 = np.asarray(amp_frac1.fit_result.x, dtype=float).ravel()
+            if fx.shape != x1.shape or not np.allclose(fx, x1, rtol=0.0,
+                                                       atol=1e-12):
+                raise ValueError(
+                    "IntegrationRatio: fit_result is evaluated at a different "
+                    "point than the AmplitudeFractions")
+        self.fit_result = (fit_result if fit_result is not None
+                           else amp_frac1.fit_result)
+        self._own = None                 # from_samples: we close
+        self._refresh_point()
+
+    def _refresh_point(self):
+        """Re-derive both samples' parameter point and require the same ``x``.
+
+        A ratio of values from two different ``x`` has no meaningful gradient
+        or error (and the difference is locally invisible: values still look
+        right).  The point is taken live from each object's ``fit_result``
+        (like ``AmplitudeFractions.fractions``), so a constraint change after
+        construction is picked up by every evaluation.
+        """
+        x1, _, _ = self.amp_frac1._point()
+        x2, _, _ = self.amp_frac2._point()
+        xf = np.asarray(self.fit_result.x, dtype=float).ravel()
+        if (x1.shape != x2.shape or not np.allclose(x1, x2, rtol=0.0,
+                                                    atol=1e-12)):
+            raise ValueError(
+                "IntegrationRatio: the two samples are evaluated at different "
+                "fit points")
+        if (xf.shape != x1.shape or not np.allclose(xf, x1, rtol=0.0,
+                                                    atol=1e-12)):
+            raise ValueError(
+                "IntegrationRatio: fit_result is evaluated at a different "
+                "point than the AmplitudeFractions")
+
+    def _normalize_masks(self, masks):
+        """Validate masks: ``None`` or a list of non-negative ck indices."""
+        if masks is None:
+            return [None]
+        n_ck = len(self.amp_frac1._params["ck"])
+        out = []
+        for m in masks:
+            if m is None:
+                out.append(None)
+                continue
+            idx = []
+            for i in m:
+                if isinstance(i, bool) or not isinstance(i, (int, np.integer)):
+                    raise TypeError(
+                        "IntegrationRatio: mask indices must be integers, "
+                        f"got {type(i).__name__}")
+                i = int(i)
+                if not (0 <= i < n_ck):
+                    raise ValueError(
+                        f"IntegrationRatio: mask index {i} out of range "
+                        f"0..{n_ck - 1}")
+                idx.append(i)
+            out.append(tuple(sorted(set(idx))))
+        return out
+
+    @classmethod
+    def from_samples(cls, fitter, fit_result, sample1, sample2=None):
+        """Build the two :class:`AmplitudeFractions` from sample inputs.
+
+        Each sample is a numpy event dict (as :class:`AmplitudeFractions`
+        takes), a dataset prefix configured on *fitter*
+        (``fitter.load_dataset(prefix)``), or ``None`` for the fitter's own
+        phase space.  ``sample1`` is the reconstructed phase space and
+        ``sample2`` (default) the fitter's flat phase space.
+        """
+        def _data(sample):
+            if sample is None:
+                return None
+            if isinstance(sample, str):
+                data = fitter.load_dataset(sample)
+                if data is None:
+                    raise ValueError(
+                        f"IntegrationRatio: dataset prefix {sample!r} is not "
+                        "configured")
+                return data
+            return sample
+
+        af1 = AmplitudeFractions(fitter, fit_result, data=_data(sample1))
+        af2 = AmplitudeFractions(fitter, fit_result, data=_data(sample2))
+        obj = cls(af1, af2, fit_result=fit_result)
+        obj._own = (af1, af2)
+        return obj
+
+    def close(self):
+        """Free handles owned by this object (from ``from_samples`` only).
+
+        User-provided :class:`AmplitudeFractions` are never closed here.
+        Ownership is kept, so an instance reused after ``close()`` can be
+        closed again and frees the handles reloaded in between.
+        """
+        if self._own:
+            for af in self._own:
+                af.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    # ── sample weights ─────────────────────────────────────────────
+
+    @staticmethod
+    def _weight_sum(af):
+        """Total weight ``Σ w`` of one sample (the weighted mean's divisor).
+
+        The kernel multiplies ``|A|^2`` by the sample's ``weight`` column
+        (missing = ones on the NumPy backends), so the mean of a sample is its
+        integral / ``Σ w``.  ``weight`` must be a 1-D per-event array; a
+        scalar or wrongly shaped weight is refused here instead of crashing
+        inside the kernel.  An empty sample raises: it has no mean.
+        """
+        arr = af._np
+        if arr is None and not af._given:
+            af._get_handle()               # lazy load sets fitter._phsp_np
+            arr = af._np
+        if arr is None:
+            raise ValueError(
+                "IntegrationRatio: no sample to integrate — call set_phsp() "
+                "on the fitter or pass arrays")
+        ne = int(np.shape(arr["mass"])[0])
+        if ne == 0:
+            raise ValueError("IntegrationRatio: empty sample (0 events)")
+        w = arr.get("weight")
+        if w is None:
+            return float(ne)
+        w = np.asarray(w, dtype=float)
+        if w.shape != (ne,):
+            raise ValueError(
+                "IntegrationRatio: sample weight must be a 1-D array of "
+                f"{ne} events, got shape {w.shape}")
+        return float(np.sum(w))
+
+    # ── value + gradient ───────────────────────────────────────────
+
+    def mean(self, sample, masks=None, batch=None):
+        """Weighted mean of ``|A_M|²`` on one sample, as ``[Fwd, ...]``.
+
+        ``sample`` is ``1`` (``amp_frac1``, usually the reconstructed phase
+        space) or ``2`` (``amp_frac2``, usually the flat phase space).  One
+        :class:`~tabpwa.fwd.Fwd` per mask: ``Σ_e w |A_M|² / Σ_e w`` with the
+        exact ``x``-space gradient.  ``batch=N`` streams the sample through
+        ``Fitter.sum_stream``, one chunk at a time.
+
+        These are the building blocks of any ratio combination — ``*``, ``/``,
+        ``+`` of the returned duals stay exact and share one ``x`` space, e.g.::
+
+            m1 = ratio.mean(1, masks=[[0], [1], [0, 1]])
+            m2 = ratio.mean(2, masks=[[0], [1], [0, 1]])
+            R = m1[0] * m1[2] / m2[1] / m2[1]     # any Fwd expression
+            band = R.sigma(fit_result.hess_inv)
+        """
+        if (isinstance(sample, (bool, np.bool_))
+                or not isinstance(sample, (int, np.integer))
+                or int(sample) not in (1, 2)):
+            raise ValueError(
+                f"IntegrationRatio: sample must be 1 or 2, got {sample!r}")
+        sample = int(sample)
+        masks = self._normalize_masks(masks)
+        self._refresh_point()
+        af = self.amp_frac1 if sample == 1 else self.amp_frac2
+        w = self._weight_sum(af)
+        if w == 0.0:
+            raise ZeroDivisionError(
+                "IntegrationRatio: a sample has zero total weight")
+        if batch is None:
+            sums = af.fwd_integrate(masks, af._get_handle())
+        else:
+            if af._np is None:
+                raise ValueError(
+                    "IntegrationRatio: no sample to stream — call set_phsp() "
+                    "on the fitter or pass arrays")
+            sums = self.fitter.sum_stream(
+                lambda h: af.fwd_integrate(masks, h), data=af._np, batch=batch)
+        return [s / w for s in sums]
+
+    def fwd(self, masks=None, batch=None):
+        """``[Fwd, ...]`` — ratio duals ``mean(1) / mean(2)`` for each mask.
+
+        One dual per mask; ``masks=None`` is ``[None]`` (all partial waves).
+        The gradients of the two samples live in the same ``x`` space, so
+        ``a / b`` is exact and ``R.sigma(hess_inv)`` includes their covariance.
+        """
+        masks = self._normalize_masks(masks)
+        m1 = self.mean(1, masks=masks, batch=batch)
+        m2 = self.mean(2, masks=masks, batch=batch)
+        return [a / b for a, b in zip(m1, m2)]
+
+    def ratio(self, masks=None, batch=None):
+        """Mean ratio values and propagated errors for the given masks.
+
+        ``masks=None`` returns one entry (all partial waves); a list of ck
+        masks returns one entry per mask (partial-wave subsets).  ``batch=N``
+        streams both samples one chunk at a time.  The values and exact
+        gradient come from the :class:`~tabpwa.fwd.Fwd` duals of :meth:`fwd`;
+        the errors are the delta method with ``fit_result.hess_inv``, the same
+        propagation :meth:`AmplitudeFractions.fractions` uses
+        (``hess_inv=None`` gives zero errors, never a fabricated one).
+
+        Returns ``(values, errors)`` — ``values`` a list of floats,
+        ``errors`` a 1-D array (the same return shape as
+        :meth:`AmplitudeFractions.fractions`).  For an arbitrary combination
+        of masks/samples use :meth:`mean` and :meth:`fwd` directly.
+        """
+        duals = self.fwd(masks=masks, batch=batch)
+        hess_inv = getattr(self.fit_result, "hess_inv", None)
+
+        def sigma(r):
+            if hess_inv is None:
+                return 0.0
+            g = r.grad
+            return float(np.sqrt(max(float(g @ hess_inv @ g), 0.0)))
+
+        return [r.value for r in duals], np.array([sigma(r) for r in duals])

@@ -196,6 +196,29 @@ name, reduced to `x` inside it), `batch=N` streams
 through `sum_stream` and takes `R.sigma(hess_inv)` on the dual that already
 spans `x`.  All three agree to 1e-9, blinded or not.
 
+**Two-sample ratio — `IntegrationRatio`** divides two `AmplitudeFractions`
+(one per sample: ``rec = AmplitudeFractions(f, r, data=rec_arrays)`` and
+``flat = AmplitudeFractions(f, r)`` for the fit's phase space) to give
+
+    R(M) = Mean_1(|A_M|²) / Mean_2(|A_M|²)
+         = [Σ_1 w|A_M|² / Σ_1 w] / [Σ_2 w|A_M|² / Σ_2 w]
+
+The default samples (reconstructed phase space over flat phase space) make it
+``∫|A|² ε(x)/ε0 dx / ∫|A|² dx`` with ``ε0 = N_remain/N_gen``.  It reuses the
+same integration and mask interface: ``ratio(masks=None, batch=None)`` returns
+``(values, errors)`` (delta method with ``fit_result.hess_inv``, same as
+``fractions``), ``fwd(masks=None, batch=None)`` returns the ``Fwd`` duals
+``mean(1)/mean(2)`` with gradients in ``x`` so ``R.sigma(C)`` /
+``R.cov(R', C)`` include the cross-covariance of the two integrals, and
+``from_samples(fitter, fit_result, sample1, sample2=None)`` builds the two
+``AmplitudeFractions`` from arrays or a dataset prefix (``sample2=None`` = the
+fitter's flat phase space).  A mask is a partial-wave ck subset like
+``fractions``, with stricter validation (negative, non-integer and out-of-range
+indices are rejected).  ``mean(sample, masks=None, batch=None)`` exposes the per-sample
+weighted means as ``Fwd`` duals, so arbitrary expressions stay exact and share
+one ``x`` space — e.g. ``m1[0] * m1[2] / m2[1] / m2[1]`` — with ``sigma`` /
+``cov`` from the fit covariance.
+
 **Which frame they evaluate at is not a detail.**  Blinding is display-only:
 the program always works with the real physics (`build_params(x)[1]`, the
 model frame — what the kernel, the likelihood and the fit use), and
